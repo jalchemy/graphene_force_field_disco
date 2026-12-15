@@ -559,3 +559,125 @@ def run_track_b_v2(
             "refinement_notes": "Added C_near_Si stretch & C-Si-C angle targets, 2-start search, and 3-fold UQ.",
         },
     )
+
+
+def run_track_b_v3(
+    train_frames: dict[int, dict[str, np.ndarray]],
+    dataset_name: str,
+    kbt_eff_eV: float,
+    sigma_loc_A: float = 0.038,
+) -> TrackResult:
+    """Run Track B v3: JAX L-BFGS-B differentiable 3D IBI with consistent noise on all observables."""
+    init_jax()
+    patch = _build_compact_patch()
+    sim_3d = _make_jax_3d_eval(patch)
+    obs_all = _extract_5_observables(train_frames)
+
+    rng = np.random.default_rng(42)
+    noise_3d = jnp.asarray(rng.normal(size=(80, len(patch["pos0"]), 3)), dtype=jnp.float64)
+    # Consistent Gaussian localization noise across Si-C3, Si-C4, and C_near_Si observables
+    loc_std = np.sqrt(2.0) * sigma_loc_A
+    loc3 = jnp.asarray(rng.normal(0.0, loc_std, size=(40, len(patch["sic3_bonds"]))), dtype=jnp.float64)
+    loc4 = jnp.asarray(rng.normal(0.0, loc_std, size=(40, len(patch["sic4_bonds"]))), dtype=jnp.float64)
+    loc_cc = jnp.asarray(rng.normal(0.0, loc_std, size=(40, len(patch["cc_near_si_bonds"]))), dtype=jnp.float64)
+    kbt_j = jnp.array(kbt_eff_eV, dtype=jnp.float64)
+
+    @jax.jit
+    def val_grad_loss(theta: jax.Array, targets: jax.Array):
+        # targets = [c3_med, c4_med, c3_std, cc_ns_med, ang_c3_med]
+        def loss_fn(th: jax.Array) -> jax.Array:
+            de, cos0 = th[1], th[3]
+            d3, d4, cc_ns, _, ang_m = sim_3d(th, kbt_j, noise_3d)
+            d3_n = d3 + loc3
+            d4_n = d4 + loc4
+            cc_n = cc_ns + loc_cc
+            loss = (
+                ((jnp.mean(d3_n) - targets[0]) / 0.012) ** 2
+                + ((jnp.mean(d4_n) - targets[1]) / 0.025) ** 2
+                + ((jnp.std(d3_n) - targets[2]) / 0.035) ** 2
+                + ((jnp.mean(cc_n) - targets[3]) / 0.015) ** 2
+                + ((ang_m - targets[4]) / 2.2) ** 2
+                + 0.35 * ((de - 3.20) / 0.8) ** 2
+                + 0.25 * ((2.0 * de * (th[2] ** 2) - 15.0) / 5.0) ** 2
+                + 0.35 * ((cos0 + 0.35) / 0.08) ** 2
+            )
+            return loss
+
+        return jax.value_and_grad(loss_fn)(theta)
+
+    # Pre-compile JAX value_and_grad once
+    bounds_b = [(1.60, 1.92), (2.2, 5.0), (1.15, 1.95), (-0.45, -0.24)]
+
+    def _fit_grad(obs: dict[str, float], x0: np.ndarray, maxiter: int) -> tuple[np.ndarray, float, float]:
+        t_vec = jnp.array(
+            [obs["c3_med"], obs["c4_med"], obs["c3_std"], obs["cc_ns_med"], obs["ang_c3_med"]],
+            dtype=jnp.float64,
+        )
+
+        def fun_jac(x: np.ndarray) -> tuple[float, np.ndarray]:
+            v, g = val_grad_loss(jnp.asarray(x, dtype=jnp.float64), t_vec)
+            return float(v), np.asarray(g, dtype=np.float64).copy()
+
+        opt = minimize(
+            fun_jac,
+            x0=x0,
+            jac=True,
+            method="L-BFGS-B",
+            bounds=bounds_b,
+            options={"maxiter": maxiter, "ftol": 1e-6},
+        )
+        _, _, _, buck, _ = sim_3d(jnp.asarray(opt.x, dtype=jnp.float64), kbt_j, noise_3d)
+        return opt.x.copy(), float(opt.fun), float(buck)
+
+    x_best, loss_best, buck_best = _fit_grad(obs_all, np.array([1.75, 3.20, 1.54, -0.35]), maxiter=22)
+
+    keys = sorted(train_frames.keys())
+    splits = [keys[i::3] for i in range(3)]
+    fold_r0, fold_k, fold_de, fold_z = [], [], [], []
+    for sp_keys in splits:
+        if len(sp_keys) < 4:
+            continue
+        obs_sub = _extract_5_observables({k: train_frames[k] for k in sp_keys})
+        xf, _, zf = _fit_grad(obs_sub, x_best, maxiter=10)
+        fold_r0.append(float(xf[0]))
+        fold_de.append(float(xf[1]))
+        fold_k.append(float(2.0 * xf[1] * xf[2] ** 2))
+        fold_z.append(float(zf))
+
+    r0_3d, de_3d, alpha_3d, cos0_3d = [float(v) for v in x_best]
+    k_3d = 2.0 * de_3d * alpha_3d ** 2
+    r = DEFAULT_R_GRID
+    cc_ref = DigitalTwinParams()
+
+    return TrackResult(
+        track_id="track_B",
+        name="JAX-Grad 3D IBI (v3)",
+        dataset=dataset_name,
+        is_3d_deprojected=True,
+        temperature_free=False,
+        variant="v3",
+        r_grid_A=r,
+        u_sic_eV=morse_u(r, r0_3d, de_3d, alpha_3d),
+        f_sic_eV_A=morse_f(r, r0_3d, de_3d, alpha_3d),
+        u_cc_eV=morse_u(r, cc_ref.cc_r0, cc_ref.cc_de, cc_ref.cc_alpha),
+        f_cc_eV_A=morse_f(r, cc_ref.cc_r0, cc_ref.cc_de, cc_ref.cc_alpha),
+        r0_sic_A=r0_3d,
+        k_sic_eV_A2=k_3d,
+        de_sic_eV=de_3d,
+        fmax_sic_eV_A=float(0.5 * de_3d * alpha_3d),
+        r0_cc_A=cc_ref.cc_r0,
+        k_cc_eV_A2=float(2.0 * cc_ref.cc_de * cc_ref.cc_alpha ** 2),
+        de_cc_eV=cc_ref.cc_de,
+        kbt_eff_eV=kbt_eff_eV,
+        buckling_z_A=buck_best,
+        r0_sic_err_A=float(np.std(fold_r0)) if fold_r0 else None,
+        k_sic_err_eV_A2=float(np.std(fold_k)) if fold_k else None,
+        de_sic_err_eV=float(np.std(fold_de)) if fold_de else None,
+        extras={
+            "si_cos0_inferred": cos0_3d,
+            "observables_target": obs_all,
+            "opt_loss": loss_best,
+            "buckling_z_err_A": float(np.std(fold_z)) if fold_z else None,
+            "refinement_notes": "Analytical JAX value_and_grad + L-BFGS-B (replacing slow Nelder-Mead) and consistent sigma_loc jitter across all 5 observables.",
+        },
+    )

@@ -56,6 +56,7 @@ class TrackResult:
     twin_k_rel_err: float | None = None
     twin_force_rmse_eV_A: float | None = None
     runtime_s: float = 0.0
+    self_runtime_s: float | None = None
     variant: str = "v1"
     extras: dict[str, Any] = field(default_factory=dict)
 
@@ -499,3 +500,80 @@ def compute_sic3_network_stiffness_factor() -> float:
     k_sic_bare = 2.0 * params.sic_de * (params.sic_alpha ** 2)
     _SIC3_NET_STIFFNESS_CACHE = float(k_sic_eff / k_sic_bare)
     return _SIC3_NET_STIFFNESS_CACHE
+
+
+_SIC3_CAGE_COMPLIANCE_CACHE: float | None = None
+
+
+def compute_sic3_cage_compliance_factor() -> float:
+    """Compute ratio of Si-to-C3-cage centroid 2D variance to isolated Si-C bond 3D variance.
+
+    Used by Track F v3 (OU cage-variance estimator) to convert measured collective
+    Si-cage spring constants k_cage back to pair bond stiffness k_SiC:
+        k_SiC = (2 / z_eff) * k_cage / c_cage  (Wait: actually k_bond / k_eff_per_dof!)
+    Specifically returns ratio = (2 / 3) * k_cage / k_sic_bare so dividing by this ratio
+    calibrates Track F's (2 / z) * k_cage directly onto true k_sic_bare.
+    """
+    global _SIC3_CAGE_COMPLIANCE_CACHE
+    if _SIC3_CAGE_COMPLIANCE_CACHE is not None:
+        return _SIC3_CAGE_COMPLIANCE_CACHE
+
+    init_jax()
+    a = GRAPHENE_CC_A
+    a1 = np.array([np.sqrt(3.0) * a, 0.0, 0.0])
+    a2 = np.array([0.5 * np.sqrt(3.0) * a, 1.5 * a, 0.0])
+    pts = [ix * a1 + iy * a2 + np.array([0.0, b, 0.0]) for ix in range(5) for iy in range(5) for b in (0.0, a)]
+    pos = np.array(pts, dtype=np.float64)
+    pos -= pos.mean(axis=0)
+    r_from_center = np.linalg.norm(pos[:, :2], axis=1)
+    c_center = int(np.argmin(r_from_center))
+
+    sp = np.zeros(len(pos), dtype=np.int32)
+    sp[c_center] = 1
+    pos[c_center, 2] = 0.55
+
+    is_pin = r_from_center > 4.2
+    pos_j = jnp.asarray(pos, dtype=np.float64)
+    sp_j = jnp.asarray(sp, dtype=np.int32)
+    pin_w = jnp.asarray(is_pin[:, None], dtype=np.float64)
+    is_c = jnp.asarray(sp == 0, dtype=np.float64)
+    params = DigitalTwinParams()
+
+    def energy_3d_pinned(xyz_flat: jax.Array) -> jax.Array:
+        xyz = xyz_flat.reshape(-1, 3)
+        e_phys = compute_3d_energy(xyz, sp_j, params)
+        e_pin = 0.5 * 50.0 * jnp.sum(pin_w[:, 0] * jnp.sum((xyz - pos_j) ** 2, axis=1))
+        # Mild flexural stabilization on C z-heights prevents finite-patch buckling saddle modes
+        e_flex = 0.5 * 0.5 * jnp.sum(is_c * (xyz[:, 2] ** 2))
+        return e_phys + e_pin + e_flex
+
+    grad_fn = jax.jit(jax.grad(energy_3d_pinned))
+    xyz_rel, _ = jax.lax.scan(
+        lambda x, _: (x + jnp.clip(-0.008 * grad_fn(x), -0.04, 0.04), None),
+        pos_j.ravel(),
+        None,
+        length=500,
+    )
+    hess = np.asarray(jax.hessian(energy_3d_pinned)(xyz_rel))
+    eigvals, eigvecs = np.linalg.eigh(hess)
+    inv_eigs = np.where(eigvals > 0.1, 1.0 / eigvals, 0.0)
+    cov = (eigvecs * inv_eigs) @ eigvecs.T
+    pos_rel = np.asarray(xyz_rel).reshape(-1, 3)
+
+    dists = np.linalg.norm(pos_rel - pos_rel[c_center], axis=1)
+    nbrs = np.where((dists > 0.5) & (dists < 2.2))[0][:3]
+    z_n = max(len(nbrs), 1)
+
+    var_2d_sum = 0.0
+    for axis in (0, 1):
+        v = np.zeros(len(xyz_rel), dtype=np.float64)
+        v[3 * c_center + axis] = 1.0
+        for nb in nbrs:
+            v[3 * int(nb) + axis] = -1.0 / z_n
+        var_2d_sum += float(v @ cov @ v)
+
+    var_per_dof = 0.5 * var_2d_sum
+    k_cage_2d = 1.0 / max(var_per_dof, 1e-8)
+    k_sic_bare = 2.0 * params.sic_de * (params.sic_alpha ** 2)
+    _SIC3_CAGE_COMPLIANCE_CACHE = float((2.0 / z_n) * k_cage_2d / k_sic_bare)
+    return _SIC3_CAGE_COMPLIANCE_CACHE

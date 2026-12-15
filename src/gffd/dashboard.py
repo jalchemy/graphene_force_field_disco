@@ -14,33 +14,41 @@ REFINEMENT_NOTES: dict[str, dict[str, str]] = {
     "track_A": {
         "v1": "All-Si PDF Boltzmann inversion + generic 2D->3D geometry rescale.",
         "v2": "Motif-pure Si-C3 interior PDF, well-core weighted Morse fit, JAX 3D network compliance factor, 40x bootstrap UQ.",
+        "v3": "Decoupled local harmonic k_SiC calibration from Morse De shape (fixing v2 0.60 eV well depth), plus Si-C4 2D audit.",
     },
     "track_B": {
         "v1": "3D Morse patch fit on mean Si-C bond length and spread.",
         "v2": "5-observable 3D forward-projection IBI (Si-C mean, IQR, skew, C-Si-C angle, C-C spacing), 2-start Nelder-Mead, 3-fold UQ.",
+        "v3": "Analytical JAX value_and_grad + L-BFGS-B optimization and consistent sigma_loc jitter across all 5 observables (Si-C3, Si-C4, C_near_Si).",
     },
     "track_C": {
         "v1": "2-body Tersoff host force subtraction in 2D without C-C-Si angular terms.",
         "v2": "Full JAX Tersoff 2-body + 3-body C-C-Si angular host subtraction, interior filter, 3D deprojection, inverse-variance binned fit + 30x bootstrap.",
+        "v3": "Standalone 3D Dynamometer: 4-point quadrature localization-noise deconvolution on host Tersoff C bonds, autonomous Si-C3/C4 z-buckling, IQR-weighted fit.",
     },
     "track_D": {
         "v1": "Continuum isotropic 2*pi*mu_2D Eshelby dipole factor, fixed z=0.55 A.",
         "v2": "Calibrated discrete JAX graphene vacancy lattice Green's factor (~40 eV/A^2), self-consistent z-buckling, site-bootstrap UQ on r0 & k.",
+        "v3": "Multipole Eshelby fit (C/r + D/r^3 + cos(3theta)/r^2 core correction) with calibrated E_2D spring coupling (~12-16 eV/A^2).",
     },
     "track_E": {
         "v1": "Plain MLP score net with wide multi-scale noise (0.04-0.12 A), yielding inflated kBT_eff and tail inversion.",
         "v2": "PhysicsResidualDSMNet (Morse baseline + decaying residual >2.35 A), tight noise schedule (0.025-0.070 A), sigma^2-deconvolved kBT_eff.",
+        "v3": "Quintic C^2-smooth dissociation cutoff (2.05->2.55 A, fixing 2.0 A cusp) + multi-atom neighbor perturbation DSM + residual L2.",
     },
     "track_F": {
         "v1": "Naive finite-difference drift dx/dt at dt=33.5 s (decorrelated regime, negative R^2) + global MSM barrier.",
         "v2": "Ornstein-Uhlenbeck stationary cage-variance stiffness (exact in decorrelated limit) + 30x trajectory-bootstrapped MSM & Kramers barriers.",
+        "v3": "OU cage stiffness divided by exact JAX 3D Hessian collective C-cage compliance factor + continuous-time Markov generator K = log(T)/dt.",
     },
     "track_G": {
         "v1": "Single-Gaussian latent-3D hierarchical likelihood sensitive to real-STEM tracking outliers.",
         "v2": "5% uniform outlier-mixture likelihood, jointly inferred lattice strain s_strain, physically anchored priors, Laplace Hessian UQ.",
+        "v3": "Anchored by Track D temperature-free (r0, k) prior to break (De, kBT, sigma_strain) degeneracy + self-3D symbolic BIC discovery.",
     },
     "consensus_3d": {
-        "consensus": "Twin-calibrated inverse-error weighted consensus of 3D-deprojected v2 tracks (B, C, D, G) with pointwise 16th-84th percentile envelopes.",
+        "consensus": "v2 Twin-calibrated inverse-error weighted consensus of 3D v2 tracks (B, C, D, G); runtime_s includes prerequisite B+C+D+G+A time.",
+        "consensus_v3": "v3 parameter-specific Twin-weighted consensus (D+C+B+G for r0/k; B+C+G for De/Fmax), shared-error UQ, and full cumulative pipeline runtime.",
     },
 }
 
@@ -199,7 +207,7 @@ def build_interactive_dashboard(
 <header>
   <div>
     <h1>Graphene Force-Field Discovery — Phase 3 Benchmark &amp; Consensus Dashboard</h1>
-    <div class="sub">v1 Baselines vs v2 Physics Refinements vs 3D-Deprojected Consensus | Calibrated scale ~0.1576 A/px | Dual 3D &amp; 2D accounting</div>
+    <div class="sub">v1 Baselines vs v2 Refinements vs v3 Upgrades &amp; 3D Consensus | Calibrated scale ~0.1576 A/px | Cumulative Pipeline Timing</div>
   </div>
   <div id="header-dataset-tag" class="badge neutral">Dataset: Real STEM</div>
 </header>
@@ -213,8 +221,9 @@ def build_interactive_dashboard(
     </div>
     <div class="ctrl-group">
       <span class="ctrl-label">Variants:</span>
-      <button class="btn active" data-var="both">v1 + v2 + Consensus</button>
-      <button class="btn" data-var="v2_cons">v2 + Consensus</button>
+      <button class="btn active" data-var="all">All (v1 + v2 + v3 + Cons)</button>
+      <button class="btn" data-var="v3_cons">v3 + Cons-v3</button>
+      <button class="btn" data-var="v2_v3">v2 vs v3</button>
       <button class="btn" data-var="v1">v1 only</button>
     </div>
     <div class="ctrl-group">
@@ -222,6 +231,11 @@ def build_interactive_dashboard(
       <button class="btn active" data-proj="all">All (3D + 2D)</button>
       <button class="btn" data-proj="3d">3D-Deprojected</button>
       <button class="btn" data-proj="2d">2D-Projected</button>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">Timing:</span>
+      <button class="btn active" data-tmode="pipeline">Cumulative Pipeline (s)</button>
+      <button class="btn" data-tmode="self">Self / Marginal (s)</button>
     </div>
     <div class="ctrl-group" id="track-pills"></div>
   </div>
@@ -317,7 +331,8 @@ def build_interactive_dashboard(
             <th data-col="twin_r0_err_abs">|dr0| Twin</th>
             <th data-col="twin_k_rel_err_pct">|dk| Twin %</th>
             <th data-col="twin_force_rmse_eV_A">F RMSE</th>
-            <th data-col="runtime_s">Time (s)</th>
+            <th data-col="runtime_s">Pipeline (s)</th>
+            <th data-col="self_time_s">Self (s)</th>
             <th data-col="note">Refinement &amp; Method Summary</th>
           </tr>
         </thead>
@@ -345,8 +360,9 @@ def build_interactive_dashboard(
 
   const state = {{
     dataset: "real_stem",
-    variantFilter: "both",
+    variantFilter: "all",
     projFilter: "all",
+    timingMode: "pipeline",
     curveMode: "f_sic",
     zoom: "well",
     pxAxis: "runtime_s",
@@ -365,8 +381,20 @@ def build_interactive_dashboard(
     r.heldout_nll_sic = r.extras && r.extras.heldout_nll_sic != null ? r.extras.heldout_nll_sic : null;
     r.twin_r0_err_abs = r.twin_r0_err_A != null ? Math.abs(r.twin_r0_err_A) : null;
     r.twin_k_rel_err_pct = r.twin_k_rel_err != null ? Math.abs(r.twin_k_rel_err) * 100.0 : null;
+    r.self_time_s = r.self_runtime_s != null ? r.self_runtime_s : r.runtime_s;
     const noteMap = DATA.notes[r.track_id] || {{}};
     r.note = noteMap[r.variant] || r.name;
+  }}
+
+  function metricVal(r, key) {{
+    if (key === "runtime_s") {{
+      return state.timingMode === "self" ? r.self_time_s : r.runtime_s;
+    }}
+    return r[key];
+  }}
+
+  function isCons(r) {{
+    return r.variant === "consensus" || r.variant === "consensus_v3";
   }}
 
   function buildTrackPills() {{
@@ -390,7 +418,8 @@ def build_interactive_dashboard(
     return DATA.records.filter(r => {{
       if (r.dataset !== state.dataset) return false;
       if (!state.activeTracks.has(r.track_id)) return false;
-      if (state.variantFilter === "v2_cons" && r.variant === "v1") return false;
+      if (state.variantFilter === "v3_cons" && !(r.variant === "v3" || r.variant === "consensus_v3")) return false;
+      if (state.variantFilter === "v2_v3" && !(r.variant === "v2" || r.variant === "v3" || isCons(r))) return false;
       if (state.variantFilter === "v1" && r.variant !== "v1") return false;
       if (state.projFilter === "3d" && !r.is_3d_deprojected) return false;
       if (state.projFilter === "2d" && r.is_3d_deprojected) return false;
@@ -405,16 +434,19 @@ def build_interactive_dashboard(
   function renderKPIs() {{
     const dsRecs = DATA.records.filter(r => r.dataset === state.dataset);
     const v1s = dsRecs.filter(r => r.variant === "v1");
-    const v2s = dsRecs.filter(r => r.variant === "v2");
-    const cons = dsRecs.find(r => r.track_id === "consensus_3d");
-    const csum = DATA.consensus[state.dataset] || {{}};
+    const v3s = dsRecs.filter(r => r.variant === "v3");
+    const latestTracks = v3s.length ? v3s : dsRecs.filter(r => r.variant === "v2");
+    const latestTag = v3s.length ? "v3" : "v2";
+    const cons = dsRecs.find(r => r.variant === "consensus_v3") || dsRecs.find(r => r.track_id === "consensus_3d");
+    const csum = DATA.consensus[state.dataset + "_v3"] || DATA.consensus[state.dataset] || {{}};
 
     const bestW1_v1 = Math.min(...v1s.map(r => r.heldout_w1_sic_A ?? 99));
-    const bestW1_v2 = Math.min(...v2s.map(r => r.heldout_w1_sic_A ?? 99));
-    const w1Gain = bestW1_v1 > 0 ? 100 * (bestW1_v1 - bestW1_v2) / bestW1_v1 : 0;
+    const bestW1_latest = Math.min(...latestTracks.map(r => r.heldout_w1_sic_A ?? 99));
+    const w1Gain = bestW1_v1 > 0 ? 100 * (bestW1_v1 - bestW1_latest) / bestW1_v1 : 0;
 
-    const totalTimeV2 = v2s.reduce((s, r) => s + (r.runtime_s || 0), 0);
-    const fastestV2 = v2s.slice().sort((a,b) => a.runtime_s - b.runtime_s)[0];
+    const totalTimeLatest = latestTracks.reduce((s, r) => s + (r.self_time_s || 0), 0);
+    const fastestLatest = latestTracks.slice().sort((a,b) => metricVal(a, "runtime_s") - metricVal(b, "runtime_s"))[0];
+    const consTime = cons ? metricVal(cons, "runtime_s") : null;
 
     const r0m = csum.r0_sic_3d_A ? csum.r0_sic_3d_A.mean : cons?.r0_sic_A;
     const r0s = csum.r0_sic_3d_A ? csum.r0_sic_3d_A.total_std : cons?.r0_sic_err_A;
@@ -427,12 +459,12 @@ def build_interactive_dashboard(
     let fourthCard = "";
     if (state.dataset === "digital_twin") {{
       const bestF_v1 = Math.min(...v1s.map(r => r.twin_force_rmse_eV_A ?? 99));
-      const bestF_v2 = Math.min(...v2s.map(r => r.twin_force_rmse_eV_A ?? 99));
+      const bestF_latest = Math.min(...latestTracks.map(r => r.twin_force_rmse_eV_A ?? 99));
       fourthCard = `
         <div class="kpi">
           <div class="k-title">Digital Twin Blind Force RMSE</div>
           <div class="k-val">${{fmt(cons?.twin_force_rmse_eV_A, 3)}} eV/A</div>
-          <div class="k-sub">Cons-3D | Best v2: ${{fmt(bestF_v2,3)}} vs v1: ${{fmt(bestF_v1,3)}}</div>
+          <div class="k-sub">${{cons?.variant || 'Cons'}} | Best ${{latestTag}}: ${{fmt(bestF_latest,3)}} vs v1: ${{fmt(bestF_v1,3)}}</div>
         </div>`;
     }} else {{
       const d2 = csum.projected_2d || {{}};
@@ -458,15 +490,15 @@ def build_interactive_dashboard(
         <div class="k-sub">${{fmt((km||0)*DATA.constants.EV_PER_A2_TO_NM, 1)}} N/m | De = ${{fmt(dem, 2)}} +/- ${{fmt(des, 2)}} eV</div>
       </div>
       <div class="kpi">
-        <div class="k-title">Best Held-Out Si-C W1</div>
-        <div class="k-val">${{fmt(bestW1_v2, 4)}} A <span class="badge ${{w1Gain >= 0 ? 'good':'bad'}}">${{w1Gain >= 0 ? '-': '+'}}${{Math.abs(w1Gain).toFixed(1)}}% vs v1</span></div>
+        <div class="k-title">Best Held-Out Si-C W1 (${{latestTag}})</div>
+        <div class="k-val">${{fmt(bestW1_latest, 4)}} A <span class="badge ${{w1Gain >= 0 ? 'good':'bad'}}">${{w1Gain >= 0 ? '-': '+'}}${{Math.abs(w1Gain).toFixed(1)}}% vs v1</span></div>
         <div class="k-sub">v1 best: ${{fmt(bestW1_v1, 4)}} A</div>
       </div>
       ${{fourthCard}}
       <div class="kpi">
-        <div class="k-title">Compute Budget (All 7 v2)</div>
-        <div class="k-val">${{totalTimeV2.toFixed(1)}} s total</div>
-        <div class="k-sub">Fastest v2: ${{fastestV2 ? LABELS[fastestV2.track_id] + ' (' + fastestV2.runtime_s.toFixed(2) + 's)' : '—'}}</div>
+        <div class="k-title">Compute Budget (${{latestTag}} + Cons)</div>
+        <div class="k-val">Cons: ${{fmt(consTime, 2)}} s</div>
+        <div class="k-sub">All 7 ${{latestTag}}: ${{totalTimeLatest.toFixed(1)}}s | Fastest: ${{fastestLatest ? LABELS[fastestLatest.track_id] + ' (' + fmt(metricVal(fastestLatest,'runtime_s'),2) + 's)' : '—'}}</div>
       </div>
     `;
   }}
@@ -492,7 +524,8 @@ def build_interactive_dashboard(
       if (rGrid[i] >= xmin - 1e-9 && rGrid[i] <= xmax + 1e-9) idxRange.push(i);
     }}
 
-    const consRec = DATA.records.find(r => r.dataset === state.dataset && r.track_id === "consensus_3d");
+    const consRec = DATA.records.find(r => r.dataset === state.dataset && r.variant === "consensus_v3")
+      || DATA.records.find(r => r.dataset === state.dataset && r.track_id === "consensus_3d");
     const consKey = consRec ? curveKey(consRec) : null;
     const refArr = (state.dataset === "digital_twin")
       ? (mode === "u_sic" ? DATA.truth_curves.u_sic_true_eV : mode === "f_cc" ? DATA.truth_curves.f_cc_true_eV_A : DATA.truth_curves.f_sic_true_eV_A)
@@ -553,8 +586,8 @@ def build_interactive_dashboard(
       const yArr = mode === "res_f" && refArr ? arr.map((v, idx) => v - refArr[idx]) : arr;
       const pts = idxRange.map(i => `${{sx(rGrid[i]).toFixed(1)}},${{sy(yArr[i]).toFixed(1)}}`).join(" ");
       const dash = r.variant === "v1" ? "5,4" : (r.is_3d_deprojected ? "none" : "2,2");
-      const width = r.track_id === "consensus_3d" ? 2.8 : (r.variant === "v2" ? 1.85 : 1.2);
-      const alpha = r.variant === "v1" ? 0.55 : 0.92;
+      const width = isCons(r) ? 2.8 : (r.variant === "v3" ? 2.1 : (r.variant === "v2" ? 1.5 : 1.1));
+      const alpha = r.variant === "v1" ? 0.45 : (r.variant === "v2" ? 0.68 : 0.95);
       parts.push(`<polyline fill="none" stroke="${{COLORS[r.track_id]}}" stroke-width="${{width}}" stroke-opacity="${{alpha}}" stroke-dasharray="${{dash}}" points="${{pts}}"/>`);
       plotted.push({{ r, yArr }});
     }}
@@ -600,7 +633,7 @@ def build_interactive_dashboard(
 
   function renderParetoChart() {{
     const svg = document.getElementById("pareto-svg");
-    const recs = visibleRecords().filter(r => r[state.pxAxis] != null && r[state.pyAxis] != null);
+    const recs = visibleRecords().filter(r => metricVal(r, state.pxAxis) != null && metricVal(r, state.pyAxis) != null);
     const W = 560, H = 370, M = {{l: 58, r: 20, t: 20, b: 44}};
     const pw = W - M.l - M.r, ph = H - M.t - M.b;
 
@@ -610,8 +643,8 @@ def build_interactive_dashboard(
     }}
 
     const isLogX = state.pxAxis === "runtime_s";
-    const xRaw = recs.map(r => isLogX ? Math.log10(Math.max(r[state.pxAxis], 1e-3)) : r[state.pxAxis]);
-    const yRaw = recs.map(r => r[state.pyAxis]);
+    const xRaw = recs.map(r => isLogX ? Math.log10(Math.max(metricVal(r, state.pxAxis), 1e-3)) : metricVal(r, state.pxAxis));
+    const yRaw = recs.map(r => metricVal(r, state.pyAxis));
 
     let xmin = Math.min(...xRaw), xmax = Math.max(...xRaw);
     let ymin = Math.min(...yRaw), ymax = Math.max(...yRaw);
@@ -639,31 +672,36 @@ def build_interactive_dashboard(
       parts.push(`<text x="${{M.l-8}}" y="${{py+4}}" text-anchor="end" fill="#64748b" font-size="11">${{yv.toFixed(yv >= 10 ? 1 : 3)}}</text>`);
     }}
 
-    // Draw v1 -> v2 arrows when both exist
+    // Draw v1 -> v2 -> v3 progression arrows
     for (const tid of TRACK_ORDER) {{
-      const r1 = recs.find(r => r.track_id === tid && r.variant === "v1");
-      const r2 = recs.find(r => r.track_id === tid && r.variant === "v2");
-      if (r1 && r2) {{
-        parts.push(`<line x1="${{sx(r1[state.pxAxis])}}" y1="${{sy(r1[state.pyAxis])}}" x2="${{sx(r2[state.pxAxis])}}" y2="${{sy(r2[state.pyAxis])}}" stroke="${{COLORS[tid]}}" stroke-opacity="0.55" stroke-width="1.4" marker-end="url(#arr)"/>`);
+      const seq = ["v1","v2","v3"].map(v => recs.find(r => r.track_id === tid && r.variant === v)).filter(Boolean);
+      for (let k = 0; k < seq.length - 1; k++) {{
+        const a = seq[k], b = seq[k + 1];
+        parts.push(`<line x1="${{sx(metricVal(a, state.pxAxis))}}" y1="${{sy(metricVal(a, state.pyAxis))}}" x2="${{sx(metricVal(b, state.pxAxis))}}" y2="${{sy(metricVal(b, state.pyAxis))}}" stroke="${{COLORS[tid]}}" stroke-opacity="0.55" stroke-width="1.35" marker-end="url(#arr)"/>`);
       }}
     }}
 
     // Points
     for (let i = 0; i < recs.length; i++) {{
       const r = recs[i];
-      const cx = sx(r[state.pxAxis]), cy = sy(r[state.pyAxis]);
+      const cx = sx(metricVal(r, state.pxAxis)), cy = sy(metricVal(r, state.pyAxis));
       const col = COLORS[r.track_id];
-      if (r.variant === "consensus") {{
-        parts.push(`<circle cx="${{cx}}" cy="${{cy}}" r="7.5" fill="${{col}}" stroke="#fbbf24" stroke-width="2" class="pt" data-idx="${{i}}"/>`);
+      if (isCons(r)) {{
+        const fillC = r.variant === "consensus_v3" ? "#0f172a" : "#475569";
+        parts.push(`<circle cx="${{cx}}" cy="${{cy}}" r="7.5" fill="${{fillC}}" stroke="#fbbf24" stroke-width="2" class="pt" data-idx="${{i}}"/>`);
       }} else if (r.variant === "v1") {{
-        parts.push(`<circle cx="${{cx}}" cy="${{cy}}" r="5.5" fill="#fff" stroke="${{col}}" stroke-width="2" class="pt" data-idx="${{i}}"/>`);
+        parts.push(`<circle cx="${{cx}}" cy="${{cy}}" r="5.0" fill="#fff" stroke="${{col}}" stroke-width="2" class="pt" data-idx="${{i}}"/>`);
+      }} else if (r.variant === "v2") {{
+        parts.push(`<rect x="${{cx-4.5}}" y="${{cy-4.5}}" width="9" height="9" fill="#fff" stroke="${{col}}" stroke-width="2" class="pt" data-idx="${{i}}"/>`);
       }} else {{
-        parts.push(`<polygon points="${{cx}},${{cy-6.5}} ${{cx-6}},${{cy+5}} ${{cx+6}},${{cy+5}}" fill="${{col}}" class="pt" data-idx="${{i}}"/>`);
+        parts.push(`<polygon points="${{cx}},${{cy-6.8}} ${{cx-6.2}},${{cy+5.2}} ${{cx+6.2}},${{cy+5.2}}" fill="${{col}}" class="pt" data-idx="${{i}}"/>`);
       }}
-      parts.push(`<text x="${{cx+8}}" y="${{cy+3}}" font-size="10.5" fill="#334155" font-weight="${{r.variant==='v1'?'400':'700'}}">${{r.track_id.replace('track_','').replace('consensus_3d','Cons')}}_${{r.variant==='consensus'?'3D':r.variant}}</text>`);
+      const vtag = r.variant === "consensus_v3" ? "v3" : (r.variant === "consensus" ? "v2" : r.variant);
+      parts.push(`<text x="${{cx+8}}" y="${{cy+3}}" font-size="10.2" fill="#334155" font-weight="${{r.variant==='v3'||r.variant==='consensus_v3'?'700':'400'}}">${{r.track_id.replace('track_','').replace('consensus_3d','Cons')}}_${{vtag}}</text>`);
     }}
 
-    const xTxt = document.querySelector(`#px-axis option[value="${{state.pxAxis}}"]`).textContent;
+    const xTxtRaw = document.querySelector(`#px-axis option[value="${{state.pxAxis}}"]`).textContent;
+    const xTxt = state.pxAxis === "runtime_s" ? (state.timingMode === "self" ? "Self Runtime (s, log)" : "Cumulative Pipeline Runtime (s, log)") : xTxtRaw;
     const yTxt = document.querySelector(`#py-axis option[value="${{state.pyAxis}}"]`).textContent;
     parts.push(`<text x="${{M.l+pw/2}}" y="${{H-6}}" text-anchor="middle" fill="#334155" font-size="12" font-weight="600">${{xTxt}}</text>`);
     parts.push(`<text x="15" y="${{M.t+ph/2}}" text-anchor="middle" fill="#334155" font-size="12" font-weight="600" transform="rotate(-90 15 ${{M.t+ph/2}})">${{yTxt}}</text>`);
@@ -673,7 +711,7 @@ def build_interactive_dashboard(
     svg.querySelectorAll(".pt").forEach(el => {{
       el.onmouseenter = () => {{
         const r = recs[Number(el.dataset.idx)];
-        readout.innerHTML = `<b>${{LABELS[r.track_id]}} (${{r.variant}})</b> | W1=${{fmt(r.heldout_w1_sic_A,4)}} A | KS=${{fmt(r.heldout_ks_sic,3)}} | r0=${{fmt(r.r0_sic_A,3)}} A | k=${{fmt(r.k_sic_eV_A2,2)}} eV/A^2 | Runtime=${{fmt(r.runtime_s,2)}} s`;
+        readout.innerHTML = `<b>${{LABELS[r.track_id]}} (${{r.variant}})</b> | W1=${{fmt(r.heldout_w1_sic_A,4)}} A | KS=${{fmt(r.heldout_ks_sic,3)}} | r0=${{fmt(r.r0_sic_A,3)}} A | k=${{fmt(r.k_sic_eV_A2,2)}} eV/A^2 | Pipeline=${{fmt(r.runtime_s,2)}} s | Self=${{fmt(r.self_time_s,2)}} s`;
       }};
     }});
   }}
@@ -688,13 +726,15 @@ def build_interactive_dashboard(
 
     const vals = [];
     for (const t of tracks) {{
-      const r1 = dsRecs.find(r => r.track_id === t && r.variant === "v1");
-      const r2 = dsRecs.find(r => r.track_id === t && r.variant === "v2");
-      if (r1 && r1[metric] != null) vals.push(r1[metric]);
-      if (r2 && r2[metric] != null) vals.push(r2[metric]);
+      for (const v of ["v1","v2","v3"]) {{
+        const rec = dsRecs.find(r => r.track_id === t && r.variant === v);
+        if (rec && metricVal(rec, metric) != null) vals.push(metricVal(rec, metric));
+      }}
     }}
-    const cons = dsRecs.find(r => r.track_id === "consensus_3d");
-    if (cons && cons[metric] != null) vals.push(cons[metric]);
+    const cons2 = dsRecs.find(r => r.variant === "consensus");
+    const cons3 = dsRecs.find(r => r.variant === "consensus_v3");
+    if (cons2 && metricVal(cons2, metric) != null) vals.push(metricVal(cons2, metric));
+    if (cons3 && metricVal(cons3, metric) != null) vals.push(metricVal(cons3, metric));
 
     if (!vals.length) {{
       svg.innerHTML = `<text x="${{W/2}}" y="${{H/2}}" text-anchor="middle" fill="#64748b">Selected metric is only defined on Digital Twin dataset.</text>`;
@@ -705,7 +745,7 @@ def build_interactive_dashboard(
     const sy = v => M.t + ph - (Math.max(0, v) / ymax) * ph;
     const groups = tracks.concat(["consensus_3d"]);
     const gw = pw / groups.length;
-    const bw = Math.min(34, gw * 0.30);
+    const bw = Math.min(26, gw * 0.25);
 
     let parts = [];
     for (let g = 0; g <= 4; g++) {{
@@ -719,25 +759,29 @@ def build_interactive_dashboard(
       const cx = M.l + (idx + 0.5) * gw;
       parts.push(`<text x="${{cx}}" y="${{M.t+ph+20}}" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="600">${{LABELS[tid]}}</text>`);
       if (tid === "consensus_3d") {{
-        if (cons && cons[metric] != null) {{
-          const py = sy(cons[metric]);
-          parts.push(`<rect x="${{cx - bw/2}}" y="${{py}}" width="${{bw}}" height="${{M.t+ph-py}}" fill="#0f172a" rx="3"/>`);
-          parts.push(`<text x="${{cx}}" y="${{py-4}}" text-anchor="middle" font-size="10.5" font-weight="700">${{fmt(cons[metric],3)}}</text>`);
-        }}
+        const cItems = [[cons2, "#64748b", -bw/2 - 2], [cons3, "#0f172a", bw/2 + 2]];
+        cItems.forEach(([cObj, fillC, dx]) => {{
+          if (cObj && metricVal(cObj, metric) != null) {{
+            const v = metricVal(cObj, metric);
+            const py = sy(v);
+            parts.push(`<rect x="${{cx + dx - bw/2}}" y="${{py}}" width="${{bw}}" height="${{M.t+ph-py}}" fill="${{fillC}}" rx="3"/>`);
+            parts.push(`<text x="${{cx + dx}}" y="${{py-4}}" text-anchor="middle" font-size="10" font-weight="700" fill="${{fillC}}">${{fmt(v,2)}}</text>`);
+          }}
+        }});
         return;
       }}
       const r1 = dsRecs.find(r => r.track_id === tid && r.variant === "v1");
       const r2 = dsRecs.find(r => r.track_id === tid && r.variant === "v2");
-      if (r1 && r1[metric] != null) {{
-        const py1 = sy(r1[metric]);
-        parts.push(`<rect x="${{cx - bw - 2}}" y="${{py1}}" width="${{bw}}" height="${{M.t+ph-py1}}" fill="#94a3b8" rx="3"/>`);
-        parts.push(`<text x="${{cx - bw/2 - 2}}" y="${{py1-4}}" text-anchor="middle" font-size="10" fill="#475569">${{fmt(r1[metric],3)}}</text>`);
-      }}
-      if (r2 && r2[metric] != null) {{
-        const py2 = sy(r2[metric]);
-        parts.push(`<rect x="${{cx + 2}}" y="${{py2}}" width="${{bw}}" height="${{M.t+ph-py2}}" fill="${{COLORS[tid]}}" rx="3"/>`);
-        parts.push(`<text x="${{cx + bw/2 + 2}}" y="${{py2-4}}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${{COLORS[tid]}}">${{fmt(r2[metric],3)}}</text>`);
-      }}
+      const r3 = dsRecs.find(r => r.track_id === tid && r.variant === "v3");
+      const bars = [[r1, "#94a3b8", -bw - 2, "400"], [r2, "#60a5fa", 0, "600"], [r3, COLORS[tid], bw + 2, "700"]];
+      bars.forEach(([rObj, fillC, dx, fw]) => {{
+        if (rObj && metricVal(rObj, metric) != null) {{
+          const v = metricVal(rObj, metric);
+          const py = sy(v);
+          parts.push(`<rect x="${{cx + dx - bw/2}}" y="${{py}}" width="${{bw}}" height="${{M.t+ph-py}}" fill="${{fillC}}" rx="3"/>`);
+          parts.push(`<text x="${{cx + dx}}" y="${{py-4}}" text-anchor="middle" font-size="9.5" font-weight="${{fw}}" fill="${{fillC === '#94a3b8' ? '#475569' : fillC}}">${{fmt(v,2)}}</text>`);
+        }}
+      }});
     }});
     svg.innerHTML = parts.join("");
   }}
@@ -750,7 +794,7 @@ def build_interactive_dashboard(
     }}
 
     recs.sort((a, b) => {{
-      const va = a[state.sortCol], vb = b[state.sortCol];
+      const va = metricVal(a, state.sortCol), vb = metricVal(b, state.sortCol);
       if (va == null && vb == null) return 0;
       if (va == null) return 1;
       if (vb == null) return -1;
@@ -762,13 +806,13 @@ def build_interactive_dashboard(
     const tbody = document.querySelector("#score-table tbody");
     tbody.innerHTML = recs.map(r => {{
       let deltaHtml = "";
-      if (r.variant === "v2" && dsV1Map[r.track_id] && dsV1Map[r.track_id].heldout_w1_sic_A && r.heldout_w1_sic_A != null) {{
+      if ((r.variant === "v2" || r.variant === "v3") && dsV1Map[r.track_id] && dsV1Map[r.track_id].heldout_w1_sic_A && r.heldout_w1_sic_A != null) {{
         const base = dsV1Map[r.track_id].heldout_w1_sic_A;
         const pct = 100.0 * (r.heldout_w1_sic_A - base) / base;
         const cls = pct <= 0 ? "good" : "bad";
         deltaHtml = ` <span class="badge ${{cls}}">${{pct <= 0 ? "" : "+"}}${{pct.toFixed(0)}}%</span>`;
       }}
-      const rowCls = r.variant === "consensus" ? "cons-row" : "";
+      const rowCls = isCons(r) ? "cons-row" : "";
       return `<tr class="${{rowCls}}">
         <td><span class="swatch" style="background:${{COLORS[r.track_id]}}"></span> ${{LABELS[r.track_id]}}</td>
         <td><span class="badge neutral">${{r.variant}}</span></td>
@@ -786,6 +830,7 @@ def build_interactive_dashboard(
         <td>${{fmt(r.twin_k_rel_err_pct, 1)}}</td>
         <td>${{fmt(r.twin_force_rmse_eV_A, 3)}}</td>
         <td>${{fmt(r.runtime_s, 2)}}</td>
+        <td>${{fmt(r.self_time_s, 2)}}</td>
         <td class="note-cell">${{r.note}}</td>
       </tr>`;
     }}).join("");
@@ -819,6 +864,14 @@ def build_interactive_dashboard(
     b.classList.add("active");
     state.projFilter = b.dataset.proj;
     renderAll();
+  }});
+  document.querySelectorAll("[data-tmode]").forEach(b => b.onclick = () => {{
+    document.querySelectorAll("[data-tmode]").forEach(x => x.classList.remove("active"));
+    b.classList.add("active");
+    state.timingMode = b.dataset.tmode;
+    renderKPIs();
+    renderParetoChart();
+    renderBarChart();
   }});
   document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {{
     document.querySelectorAll("[data-mode]").forEach(x => x.classList.remove("active"));

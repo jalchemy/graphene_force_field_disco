@@ -1,4 +1,4 @@
-"""Phase 3 orchestrator: benchmark v1 vs v2 across Tracks A-G, 3D Consensus, and interactive dashboard."""
+"""Phase 3 orchestrator: benchmark v1 vs v2 vs v3 across Tracks A-G, 3D Consensus, and interactive dashboard."""
 
 from __future__ import annotations
 
@@ -21,15 +21,17 @@ from gffd.methods.base import (
 )
 from gffd.methods.consensus import (
     build_consensus_force_field,
+    build_consensus_force_field_v3,
+    compute_parameter_specific_twin_weights,
     compute_twin_calibrated_weights,
 )
-from gffd.methods.elastic_dipole import run_track_d, run_track_d_v2
-from gffd.methods.force_balance import run_track_c, run_track_c_v2
-from gffd.methods.ibi_bondorder import run_track_b, run_track_b_v2
-from gffd.methods.langevin_msm import run_track_f, run_track_f_v2
-from gffd.methods.latent3d_symbolic import run_track_g, run_track_g_v2
-from gffd.methods.pmf_deconv import run_track_a, run_track_a_v2
-from gffd.methods.score_matching import run_track_e, run_track_e_v2
+from gffd.methods.elastic_dipole import run_track_d, run_track_d_v2, run_track_d_v3
+from gffd.methods.force_balance import run_track_c, run_track_c_v2, run_track_c_v3
+from gffd.methods.ibi_bondorder import run_track_b, run_track_b_v2, run_track_b_v3
+from gffd.methods.langevin_msm import run_track_f, run_track_f_v2, run_track_f_v3
+from gffd.methods.latent3d_symbolic import run_track_g, run_track_g_v2, run_track_g_v3
+from gffd.methods.pmf_deconv import run_track_a, run_track_a_v2, run_track_a_v3
+from gffd.methods.score_matching import run_track_e, run_track_e_v2, run_track_e_v3
 from gffd.plotting_phase3 import (
     plot_accuracy_vs_compute_pareto,
     plot_consensus_3d_potential_and_forces,
@@ -58,11 +60,19 @@ def _evaluate_result(
     return res
 
 
-def _timed_call(fn, *args, **kwargs) -> TrackResult:
+def _timed_call(fn, *args, deps: list[TrackResult] | None = None, **kwargs) -> TrackResult:
+    """Execute a track function, storing both self_runtime_s and cumulative pipeline runtime_s."""
     t0 = time.perf_counter()
     res: TrackResult = fn(*args, **kwargs)
-    dt = float(time.perf_counter() - t0)
-    res.runtime_s = dt
+    self_dt = float(time.perf_counter() - t0)
+    res.self_runtime_s = self_dt
+    dep_dt = sum(
+        float(d.self_runtime_s if d.self_runtime_s is not None else d.runtime_s)
+        for d in (deps or [])
+    )
+    res.runtime_s = float(self_dt + dep_dt)
+    res.extras["self_runtime_s"] = self_dt
+    res.extras["pipeline_runtime_s"] = res.runtime_s
     return res
 
 
@@ -76,7 +86,6 @@ def _run_v1_suite(
 ) -> tuple[list[TrackResult], float]:
     print(f"\n--- Running v1 baselines on [{dataset_name}] ---")
     res_a = _timed_call(run_track_a, train_frames, dataset_name, sigma_loc_A=sigma_loc_A)
-    res_a.variant = "v1"
     kbt_eff = float(res_a.kbt_eff_eV or 0.20)
     m_a = res_a.extras["bic_comparison"]["morse"]
     pmf_init = (m_a["r0"], m_a["de"], m_a["alpha"])
@@ -88,11 +97,14 @@ def _run_v1_suite(
         kbt_eff_eV=kbt_eff,
         pmf_init_params=pmf_init,
         sigma_loc_A=sigma_loc_A,
+        deps=[res_a],
     )
     res_c = _timed_call(run_track_c, train_frames, dataset_name, kbt_ref_eV=kbt_eff)
     res_d = _timed_call(run_track_d, train_frames, dataset_name)
     res_e = _timed_call(run_track_e, train_frames, dataset_name)
-    res_f = _timed_call(run_track_f, train_frames, val_frames, dataset_name, kbt_eff_eV=kbt_eff)
+    res_f = _timed_call(
+        run_track_f, train_frames, val_frames, dataset_name, kbt_eff_eV=kbt_eff, deps=[res_a]
+    )
     res_g = _timed_call(
         run_track_g,
         train_frames,
@@ -100,6 +112,7 @@ def _run_v1_suite(
         kbt_eff_eV=kbt_eff,
         sigma_loc_A=sigma_loc_A,
         reference_f_sic=res_a.f_sic_eV_A,
+        deps=[res_a],
     )
 
     results = [res_a, res_b, res_c, res_d, res_e, res_f, res_g]
@@ -109,7 +122,7 @@ def _run_v1_suite(
         _evaluate_result(res, val_frames, kbt_eval, sigma_loc_A, truth_dict, truth_curves)
         print(
             f"  [v1] {res.track_id}: r0={res.r0_sic_A:.4f} A | k={res.k_sic_eV_A2:.2f} | "
-            f"W1={res.heldout_w1_sic_A:.4f} | t={res.runtime_s:.2f}s"
+            f"W1={res.heldout_w1_sic_A:.4f} | t_self={res.self_runtime_s:.2f}s | t_pipe={res.runtime_s:.2f}s"
         )
     return results, kbt_eff
 
@@ -132,11 +145,12 @@ def _run_v2_suite(
         dataset_name,
         kbt_eff_eV=kbt_eff,
         sigma_loc_A=sigma_loc_A,
+        deps=[res_a],
     )
     z_est = float(res_b.buckling_z_A or 0.60)
-    res_c = _timed_call(run_track_c_v2, train_frames, dataset_name, z_buckling_A=z_est)
+    res_c = _timed_call(run_track_c_v2, train_frames, dataset_name, z_buckling_A=z_est, deps=[res_a, res_b])
     res_d = _timed_call(run_track_d_v2, train_frames, dataset_name)
-    res_e = _timed_call(run_track_e_v2, train_frames, dataset_name, kbt_ref_eV=kbt_eff)
+    res_e = _timed_call(run_track_e_v2, train_frames, dataset_name, kbt_ref_eV=kbt_eff, deps=[res_a])
     res_f = _timed_call(
         run_track_f_v2,
         train_frames,
@@ -144,8 +158,8 @@ def _run_v2_suite(
         dataset_name,
         kbt_eff_eV=kbt_eff,
         sigma_loc_A=sigma_loc_A,
+        deps=[res_a],
     )
-    # Pass Track B 3D force curve as clean physical reference for symbolic BIC discovery
     res_g = _timed_call(
         run_track_g_v2,
         train_frames,
@@ -153,6 +167,7 @@ def _run_v2_suite(
         kbt_eff_eV=kbt_eff,
         sigma_loc_A=sigma_loc_A,
         reference_f_sic=res_b.f_sic_eV_A,
+        deps=[res_a, res_b],
     )
 
     results = [res_a, res_b, res_c, res_d, res_e, res_f, res_g]
@@ -162,7 +177,66 @@ def _run_v2_suite(
         _evaluate_result(res, val_frames, kbt_eval, sigma_loc_A, truth_dict, truth_curves)
         print(
             f"  [v2] {res.track_id}: r0={res.r0_sic_A:.4f} A | k={res.k_sic_eV_A2:.2f} | "
-            f"W1={res.heldout_w1_sic_A:.4f} | t={res.runtime_s:.2f}s"
+            f"W1={res.heldout_w1_sic_A:.4f} | t_self={res.self_runtime_s:.2f}s | t_pipe={res.runtime_s:.2f}s"
+        )
+    return results, kbt_eff
+
+
+def _run_v3_suite(
+    dataset_name: str,
+    train_frames: dict[int, dict[str, np.ndarray]],
+    val_frames: dict[int, dict[str, np.ndarray]],
+    sigma_loc_A: float,
+    truth_dict: dict[str, Any] | None = None,
+    truth_curves: dict[str, np.ndarray] | None = None,
+) -> tuple[list[TrackResult], float]:
+    print(f"\n--- Running v3 upgraded tracks on [{dataset_name}] ---")
+    res_a = _timed_call(run_track_a_v3, train_frames, dataset_name, sigma_loc_A=sigma_loc_A)
+    kbt_eff = float(res_a.kbt_eff_eV or 0.19)
+
+    res_b = _timed_call(
+        run_track_b_v3,
+        train_frames,
+        dataset_name,
+        kbt_eff_eV=kbt_eff,
+        sigma_loc_A=sigma_loc_A,
+        deps=[res_a],
+    )
+    # Track C v3 and Track D v3 are fully standalone and temperature-free
+    res_c = _timed_call(run_track_c_v3, train_frames, dataset_name, sigma_loc_A=sigma_loc_A)
+    res_d = _timed_call(run_track_d_v3, train_frames, dataset_name)
+    res_e = _timed_call(run_track_e_v3, train_frames, dataset_name, kbt_ref_eV=kbt_eff, deps=[res_a])
+    res_f = _timed_call(
+        run_track_f_v3,
+        train_frames,
+        val_frames,
+        dataset_name,
+        kbt_eff_eV=kbt_eff,
+        sigma_loc_A=sigma_loc_A,
+        deps=[res_a],
+    )
+    # Track G v3 uses Track A kBT_eff and Track D temperature-free (r0, k) anchor
+    res_g = _timed_call(
+        run_track_g_v3,
+        train_frames,
+        dataset_name,
+        kbt_eff_eV=kbt_eff,
+        sigma_loc_A=sigma_loc_A,
+        r0_prior_A=res_d.r0_sic_A,
+        r0_prior_err_A=res_d.r0_sic_err_A,
+        k_prior_eV_A2=res_d.k_sic_eV_A2,
+        k_prior_err_eV_A2=res_d.k_sic_err_eV_A2,
+        deps=[res_a, res_d],
+    )
+
+    results = [res_a, res_b, res_c, res_d, res_e, res_f, res_g]
+    for res in results:
+        res.variant = "v3"
+        kbt_eval = res.kbt_eff_eV if res.kbt_eff_eV is not None else kbt_eff
+        _evaluate_result(res, val_frames, kbt_eval, sigma_loc_A, truth_dict, truth_curves)
+        print(
+            f"  [v3] {res.track_id}: r0={res.r0_sic_A:.4f} A | k={res.k_sic_eV_A2:.2f} | De={res.de_sic_eV:.2f} | "
+            f"W1={res.heldout_w1_sic_A:.4f} | t_self={res.self_runtime_s:.2f}s | t_pipe={res.runtime_s:.2f}s"
         )
     return results, kbt_eff
 
@@ -188,46 +262,69 @@ def main() -> None:
     fig_dir = out_dir / "figures"
     fig_dir.mkdir(parents=True, exist_ok=True)
 
+    # --- 1. Digital Twin Suite (v1, v2, v3 + Consensus) ---
     dt_train, dt_val, truth_dict, truth_curves = load_digital_twin_blind()
     sigma_dt = float(truth_dict["params"]["sigma_loc_A"])
     twin_v1, _ = _run_v1_suite("digital_twin", dt_train, dt_val, sigma_dt, truth_dict, truth_curves)
-    twin_v2, kbt_dt = _run_v2_suite("digital_twin", dt_train, dt_val, sigma_dt, truth_dict, truth_curves)
+    twin_v2, kbt_dt2 = _run_v2_suite("digital_twin", dt_train, dt_val, sigma_dt, truth_dict, truth_curves)
+    twin_v3, kbt_dt3 = _run_v3_suite("digital_twin", dt_train, dt_val, sigma_dt, truth_dict, truth_curves)
 
-    twin_weights = compute_twin_calibrated_weights(twin_v2)
-    print(f"\nTwin-calibrated 3D consensus weights: { {k: round(v, 3) for k, v in twin_weights.items()} }")
-
-    twin_cons, twin_cons_summary = build_consensus_force_field(
-        twin_v2, dataset_name="digital_twin", twin_weights=twin_weights
+    twin_w_v2 = compute_twin_calibrated_weights(twin_v2)
+    twin_cons_v2, twin_cons_sum_v2 = build_consensus_force_field(
+        twin_v2, dataset_name="digital_twin", twin_weights=twin_w_v2
     )
-    _evaluate_result(twin_cons, dt_val, kbt_dt, sigma_dt, truth_dict, truth_curves)
+    _evaluate_result(twin_cons_v2, dt_val, kbt_dt2, sigma_dt, truth_dict, truth_curves)
+
+    twin_w_v3 = compute_parameter_specific_twin_weights(twin_v3)
+    print(f"\nTwin-calibrated v3 parameter weights (r0/k/de/z): { {k: {t: round(v, 3) for t, v in d.items()} for k, d in twin_w_v3.items()} }")
+    twin_cons_v3, twin_cons_sum_v3 = build_consensus_force_field_v3(
+        twin_v3, dataset_name="digital_twin", twin_param_weights=twin_w_v3
+    )
+    _evaluate_result(twin_cons_v3, dt_val, kbt_dt3, sigma_dt, truth_dict, truth_curves)
     print(
-        f"  [Cons-3D] digital_twin: r0={twin_cons.r0_sic_A:.4f}±{twin_cons.r0_sic_err_A:.4f} A | "
-        f"k={twin_cons.k_sic_eV_A2:.2f}±{twin_cons.k_sic_err_eV_A2:.2f} | "
-        f"|dr0|={twin_cons.twin_r0_err_A:.4f} | dk={twin_cons.twin_k_rel_err:.3f} | "
-        f"F_RMSE={twin_cons.twin_force_rmse_eV_A:.3f}"
+        f"  [Cons-v3] digital_twin: r0={twin_cons_v3.r0_sic_A:.4f}±{twin_cons_v3.r0_sic_err_A:.4f} A | "
+        f"k={twin_cons_v3.k_sic_eV_A2:.2f}±{twin_cons_v3.k_sic_err_eV_A2:.2f} | De={twin_cons_v3.de_sic_eV:.2f} | "
+        f"|dr0|={twin_cons_v3.twin_r0_err_A:.4f} | F_RMSE={twin_cons_v3.twin_force_rmse_eV_A:.3f} | "
+        f"t_pipe={twin_cons_v3.runtime_s:.2f}s (agg={twin_cons_v3.self_runtime_s:.3f}s)"
     )
 
+    # --- 2. Real HAADF-STEM Suite (v1, v2, v3 + Consensus) ---
     stem_train, stem_val, _ = load_stem_split()
     sigma_stem = 0.038
     stem_v1, _ = _run_v1_suite("real_stem", stem_train, stem_val, sigma_stem)
-    stem_v2, kbt_stem = _run_v2_suite("real_stem", stem_train, stem_val, sigma_stem)
-    stem_cons, stem_cons_summary = build_consensus_force_field(
-        stem_v2, dataset_name="real_stem", twin_weights=twin_weights
+    stem_v2, kbt_st2 = _run_v2_suite("real_stem", stem_train, stem_val, sigma_stem)
+    stem_v3, kbt_st3 = _run_v3_suite("real_stem", stem_train, stem_val, sigma_stem)
+
+    stem_cons_v2, stem_cons_sum_v2 = build_consensus_force_field(
+        stem_v2, dataset_name="real_stem", twin_weights=twin_w_v2
     )
-    _evaluate_result(stem_cons, stem_val, kbt_stem, sigma_stem)
+    _evaluate_result(stem_cons_v2, stem_val, kbt_st2, sigma_stem)
+
+    stem_cons_v3, stem_cons_sum_v3 = build_consensus_force_field_v3(
+        stem_v3, dataset_name="real_stem", twin_param_weights=twin_w_v3
+    )
+    _evaluate_result(stem_cons_v3, stem_val, kbt_st3, sigma_stem)
     print(
-        f"  [Cons-3D] real_stem: r0={stem_cons.r0_sic_A:.4f}±{stem_cons.r0_sic_err_A:.4f} A | "
-        f"k={stem_cons.k_sic_eV_A2:.2f}±{stem_cons.k_sic_err_eV_A2:.2f} eV/A^2 | "
-        f"De={stem_cons.de_sic_eV:.2f}±{stem_cons.de_sic_err_eV:.2f} eV | "
-        f"z={stem_cons.buckling_z_A:.3f} A | W1={stem_cons.heldout_w1_sic_A:.4f} A"
+        f"  [Cons-v3] real_stem: r0={stem_cons_v3.r0_sic_A:.4f}±{stem_cons_v3.r0_sic_err_A:.4f} A | "
+        f"k={stem_cons_v3.k_sic_eV_A2:.2f}±{stem_cons_v3.k_sic_err_eV_A2:.2f} eV/A^2 | "
+        f"De={stem_cons_v3.de_sic_eV:.2f}±{stem_cons_v3.de_sic_err_eV:.2f} eV | z={stem_cons_v3.buckling_z_A:.3f} A | "
+        f"W1={stem_cons_v3.heldout_w1_sic_A:.4f} A | t_pipe={stem_cons_v3.runtime_s:.2f}s (agg={stem_cons_v3.self_runtime_s:.3f}s)"
     )
 
-    all_results = twin_v1 + twin_v2 + [twin_cons] + stem_v1 + stem_v2 + [stem_cons]
+    all_results = (
+        twin_v1 + twin_v2 + twin_v3 + [twin_cons_v2, twin_cons_v3]
+        + stem_v1 + stem_v2 + stem_v3 + [stem_cons_v2, stem_cons_v3]
+    )
     records = [r.to_summary_dict() for r in all_results]
     with open(out_dir / "comparison_v1_v2.json", "w") as f:
         json.dump(records, f, indent=2)
 
-    consensus_all = {"digital_twin": twin_cons_summary, "real_stem": stem_cons_summary}
+    consensus_all = {
+        "digital_twin": twin_cons_sum_v2,
+        "real_stem": stem_cons_sum_v2,
+        "digital_twin_v3": twin_cons_sum_v3,
+        "real_stem_v3": stem_cons_sum_v3,
+    }
     with open(out_dir / "consensus_summary.json", "w") as f:
         json.dump(consensus_all, f, indent=2)
 
@@ -251,22 +348,30 @@ def main() -> None:
                 "twin_k_rel_err": round(r.twin_k_rel_err, 3) if r.twin_k_rel_err is not None else None,
                 "twin_force_rmse_eV_A": round(r.twin_force_rmse_eV_A, 3) if r.twin_force_rmse_eV_A is not None else None,
                 "runtime_s": round(r.runtime_s, 3),
+                "self_runtime_s": round(r.self_runtime_s if r.self_runtime_s is not None else r.runtime_s, 3),
             }
         )
     df = pd.DataFrame(rows)
+    df.to_csv(out_dir / "comparison_v1_v2_v3.csv", index=False)
     df.to_csv(out_dir / "comparison_v1_v2.csv", index=False)
 
     curves_bundle = _save_curves_bundle(all_results, out_dir / "curves_v1_v2.npz")
 
     print("\nGenerating Phase 3 summary figures and interactive HTML dashboard...")
     plot_v1_vs_v2_improvements(
-        twin_v1, twin_v2, stem_v1, stem_v2, fig_dir / "01_v1_vs_v2_improvements.png"
+        twin_v1,
+        twin_v2,
+        stem_v1,
+        stem_v2,
+        fig_dir / "01_v1_vs_v2_improvements.png",
+        twin_v3=twin_v3,
+        stem_v3=stem_v3,
     )
     plot_consensus_3d_potential_and_forces(
-        twin_v2,
-        twin_cons,
-        stem_v2,
-        stem_cons,
+        twin_v3,
+        twin_cons_v3,
+        stem_v3,
+        stem_cons_v3,
         truth_dict,
         truth_curves,
         fig_dir / "02_consensus_3d_potential_and_forces.png",
@@ -274,11 +379,13 @@ def main() -> None:
     plot_accuracy_vs_compute_pareto(
         twin_v1,
         twin_v2,
-        twin_cons,
+        twin_cons_v3,
         stem_v1,
         stem_v2,
-        stem_cons,
+        stem_cons_v3,
         fig_dir / "03_accuracy_vs_compute_pareto.png",
+        twin_v3=twin_v3,
+        stem_v3=stem_v3,
     )
     dash_path = build_interactive_dashboard(
         records=records,
@@ -288,7 +395,7 @@ def main() -> None:
         truth_curves=truth_curves,
         output_html=out_dir / "dashboard.html",
     )
-    print(f"Phase 3 complete. Dashboard saved to {dash_path}")
+    print(f"Phase 3 v1/v2/v3 benchmark complete. Dashboard saved to {dash_path}")
 
 
 if __name__ == "__main__":

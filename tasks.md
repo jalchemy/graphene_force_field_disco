@@ -38,12 +38,12 @@
 - [x] Track G (`latent3d_symbolic.py`): Hierarchical latent-$z$ Bayesian 3D-buckling model & symbolic law search
 - [x] Populate unified Digital Twin + Real STEM scoreboard below (`scripts/02_phase2_breadth_first.py`, `tests/test_phase2_methods.py`, 4 figures in `results/phase2/figures/`)
 
-### Phase 3 — Deep Dive & Refinement of Top + Left-Field Approaches (`v1` vs `v2` & Consensus)
-- [x] Refine all 7 tracks (`v2`) while keeping `v1` baselines intact (`run_track_{a..g}_v2`)
-- [x] Unify held-out 3D→2D radial projection scoring in `score_against_heldout` and add wall-clock `runtime_s` instrumentation
-- [x] Build Twin-calibrated Joint 3D Consensus (`src/gffd/methods/consensus.py`) with 16th–84th percentile ($\pm 1\sigma$) envelopes + explicit 2D vs 3D separation
-- [x] Build 100% self-contained, zero-CDN interactive HTML dashboard (`src/gffd/dashboard.py` -> `results/phase3/dashboard.html`) & 3 Phase 3 summary PNGs (`src/gffd/plotting_phase3.py`)
-- [x] Add Phase 3 unit/physics tests (`tests/test_phase3_refinements.py`) and pass `uv run ruff check` + `uv run pytest -v` (`24/24` passed)
+### Phase 3 — Deep Dive & Refinement (`v1` -> `v2` -> `v3` & Consensus)
+- [x] Refine all 7 tracks (`v2` & `v3`) while keeping `v1` baselines intact (`run_track_{a..g}_v2`, `run_track_{a..g}_v3`)
+- [x] Unify held-out 3D→2D radial projection scoring in `score_against_heldout` and record both `self_runtime_s` & cumulative `runtime_s` (fix Consensus pipeline accounting)
+- [x] Build Twin-calibrated Joint 3D Consensus `v2` & parameter-weighted `v3` (`src/gffd/methods/consensus.py`) with $\pm 1\sigma$ envelopes + explicit 2D vs 3D separation
+- [x] Build 100% self-contained, zero-CDN interactive HTML dashboard (`src/gffd/dashboard.py` -> `results/phase3/dashboard.html`, supporting `v1/v2/v3`, Consensus, and Cumulative vs Self timing mode) & 3 Phase 3 summary PNGs (`src/gffd/plotting_phase3.py`)
+- [x] Add Phase 3 `v2` & `v3` unit/physics tests (`tests/test_phase3_refinements.py`, `tests/test_phase3_v3.py`) and pass `uv run ruff check` + `uv run pytest -v` (`28/28` passed)
 
 ### Phase 4 — 4-Pillar Independent Validation & Forward Simulation *(Updated with Phase 1–3 Learnings)*
 - [ ] **Pillar 1 (Digital Twin Stress & Ablation):** Evaluate `Consensus 3D` and top `v2` potentials across held-out `Si-C3` vs `Si-C4` sub-motifs, localization-noise sensitivity, and 3D-to-2D radial projection accuracy
@@ -111,28 +111,30 @@
 | F | `1.4965` | `5.90` | `2.998` | `0.0996` *(vs 2D)* | `61.6%` | `1.946` | `0.1418` |
 | G | `1.6919` | `6.15` | `3.797` | `0.0681` *(vs 3D)* | `60.0%` | `2.550` | `0.0404` |
 
-### Phase 3 — `v1` vs `v2` Refinements & Joint 3D Consensus (`results/phase3/comparison_v1_v2.csv`)
+### Phase 3 — `v1` vs `v2` vs `v3` Refinements & Joint 3D Consensus (`results/phase3/comparison_v1_v2_v3.csv`)
 
-- **Real STEM 3D Consensus (`B+C+D+G`, Twin-calibrated weights `0.266 / 0.103 / 0.372 / 0.259`):**
-  - **$r_0^{\text{3D}} = 1.6996 \pm 0.0741\,\text{Å}$**, **$k^{\text{3D}} = 15.34 \pm 7.41\,\text{eV/Å}^2$ (`245.7 ± 118.7 N/m`)**, **$D_e^{\text{3D}} = 3.116 \pm 0.510\,\text{eV}$**, **$F_{\max} = 1.978 \pm 0.463\,\text{eV/Å}$ (`3.17 ± 0.74 nN`)**, **$z_{\text{Si-C3}} = 0.682 \pm 0.078\,\text{Å}$**
-  - Explicit 2D-projected (`v2` Tracks A, E, F) summary: **$r_0^{\text{2D}} = 1.5813 \pm 0.0113\,\text{Å}$**, **$k^{\text{2D}} = 3.85 \pm 1.61\,\text{eV/Å}^2$**
-- **Digital Twin 3D Consensus:** **$r_0^{\text{3D}} = 1.7688 \pm 0.0820\,\text{Å}$** (`|Δr0| = 0.0088 Å` vs `1.760 Å` truth), **$k^{\text{3D}} = 11.09 \pm 3.74\,\text{eV/Å}^2$**, **$D_e^{\text{3D}} = 3.155 \pm 0.619\,\text{eV}$** (vs `3.20 eV`), **Twin Force RMSE = `0.944 eV/Å`** (best overall!).
+- **Consensus `v3` (`digital_twin`):** **`r0_3D = 1.8143 ± 0.0224 Å`**, **`k_3D = 13.18 ± 5.48 eV/Å²`** (`211.1 ± 87.8 N/m`, `14.3%` err), **`De_3D = 3.50 ± 0.53 eV`**, **`z = 0.791 Å`**, **Force RMSE = `0.726 eV/Å`** (best overall!), cumulative runtime **`16.91 s`** (`agg = 0.011 s`, vs `46.96 s` for `v2` consensus).
+- **Consensus `v3` (`real_stem`):** **`r0_3D = 1.7235 ± 0.0484 Å`**, **`k_3D = 21.66 ± 6.04 eV/Å²`** (`347.0 ± 96.8 N/m`), **`De_3D = 3.635 ± 0.43 eV`**, **`F_max = 3.035 eV/Å`** (`4.86 nN`), **`z = 0.677 Å`**, **`W1 = 0.1068 Å`**, cumulative runtime **`38.62 s`** (`agg = 0.012 s`, vs `48.53 s` for `v2` consensus).
 
-| Dataset | Track | Variant | 3D? | $r_0^{\text{Si-C}}$ (Å) | $k$ (eV/Å²) | $D_e$ (eV) | $z_{\text{Si}}$ (Å) | Held-Out $W_1$ (Å) | KS | $\|\Delta r_0\|$ Twin | $\|\Delta k\|/k$ Twin | Force RMSE | Time (s) |
+| Dataset | Track | Variant | 3D? | $r_0^{\text{Si-C}}$ (Å) | $k$ (eV/Å²) | $D_e$ (eV) | $z_{\text{Si}}$ (Å) | Held-Out $W_1$ (Å) | $\|\Delta r_0\|$ Twin | $\|\Delta k\|/k$ Twin | Force RMSE | Pipeline (s) | Self (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `digital_twin` | A | v1 -> v2 | 2D | `1.608 -> 1.591` | `6.76 -> 6.97` | `0.83 -> 0.60` | — | `0.0299 -> 0.0303` | `0.087 -> 0.098` | `0.012 -> 0.005` | `56.0% -> 54.7%` | `1.36 -> 1.41` | `7.51 -> 3.85` |
-| `digital_twin` | B | v1 -> v2 | **3D** | `1.840 -> 1.852` | `13.07 -> 14.08` | `3.17 -> 3.38` | `0.81 -> 0.86` | `0.0526 -> 0.0580` | `0.115 -> 0.150` | `0.080 -> 0.092` | `15.0% -> 8.4%` | `1.19 -> 1.79` | `14.52 -> 35.90` |
-| `digital_twin` | C | v1 -> v2 | **3D** | `1.950 -> 1.920` | `4.04 -> 2.99` | `4.12 -> 1.85` | `— -> 0.86` | `0.2104 -> 0.0494` | `0.515 -> 0.134` | `0.354 -> 0.160` | `73.7% -> 80.5%` | `2.14 -> 2.51` | `1.35 -> 1.16` |
-| `digital_twin` | D | v1 -> v2 | **3D** | `1.794 -> 1.697` | `14.53 -> 12.98` | `3.20 -> 3.20` | `0.75 -> 0.49` | `0.1296 -> 0.0660` | `0.377 -> 0.191` | `0.198 -> 0.063` | `5.5% -> 15.6%` | `4.95 -> 1.55` | `0.40 -> 3.72` |
-| `digital_twin` | E | v1 -> v2 | 2D | `1.524 -> 1.459` | `32.14 -> 16.28` | `4.38 -> 2.53` | — | `0.0659 -> 0.2365` | `0.164 -> 0.502` | `0.073 -> 0.138` | `109.0% -> 5.9%` | `1.94 -> 2.26` | `4.02 -> 3.00` |
-| `digital_twin` | F | v1 -> v2 | 2D | `1.497 -> 1.659` | `5.90 -> 3.11` | `3.00 -> 3.20` | — | `0.1418 -> 0.0113` | `0.353 -> 0.046` | `0.100 -> 0.063` | `61.6% -> 79.8%` | `1.95 -> 2.01` | `0.11 -> 0.14` |
-| `digital_twin` | G | v1 -> v2 | **3D** | `1.692 -> 1.727` | `6.15 -> 8.55` | `3.80 -> 3.44` | `0.58 -> 0.67` | `0.0605 -> 0.0673` | `0.174 -> 0.198` | `0.068 -> 0.033` | `60.0% -> 44.4%` | `2.55 -> 1.96` | `0.83 -> 1.77` |
-| `digital_twin` | **Cons-3D** | `consensus` | **3D** | **`1.7688`** | **`11.09`** | **`3.155`** | **`0.674`** | `0.0507` | `0.1292` | **`0.0088`** | `27.9%` | **`0.944`** | `0.01` |
-| `real_stem` | A | v1 -> v2 | 2D | `1.581 -> 1.576` | `2.12 -> 2.93` | `0.35 -> 0.60` | — | `0.0383 -> 0.0277` | `0.075 -> 0.079` | — | — | — | `1.99 -> 2.19` |
-| `real_stem` | B | v1 -> v2 | **3D** | `1.803 -> 1.780` | `14.04 -> 14.79` | `3.28 -> 3.43` | `0.79 -> 0.78` | `0.0935 -> 0.0975` | `0.200 -> 0.209` | — | — | — | `12.13 -> 38.88` |
-| `real_stem` | C | v1 -> v2 | **3D** | `1.357 -> 1.524` | `11.89 -> 9.11` | `1.75 -> 2.17` | `— -> 0.78` | `0.2453 -> 0.2699` | `0.571 -> 0.572` | — | — | — | `6.19 -> 6.26` |
-| `real_stem` | D | v1 -> v2 | **3D** | `1.745 -> 1.713` | `15.61 -> 23.74` | `3.20 -> 3.20` | `0.86 -> 0.62` | `0.1442 -> 0.1136` | `0.401 -> 0.252` | — | — | — | `0.51 -> 0.58` |
-| `real_stem` | E | v1 -> v2 | 2D | `1.602 -> 1.571` | `42.26 -> 6.11` | `12.0 -> 1.14` | — | `0.0243 -> 0.0331` | `0.073 -> 0.092` | — | — | — | `2.03 -> 2.36` |
-| `real_stem` | F | v1 -> v2 | 2D | `1.350 -> 1.597` | `0.98 -> 2.50` | `1.00 -> 3.20` | — | `0.0759 -> 0.0245` | `0.178 -> 0.057` | — | — | — | `0.26 -> 0.25` |
-| `real_stem` | G | v1 -> v2 | **3D** | `1.550 -> 1.668` | `2.43 -> 6.34` | `1.50 -> 3.17` | `0.40 -> 0.63` | `0.0575 -> 0.0798` | `0.135 -> 0.185` | — | — | — | `1.16 -> 1.27` |
-| `real_stem` | **Cons-3D** | `consensus` | **3D** | **`1.6996`** | **`15.34`** | **`3.116`** | **`0.682`** | `0.1031` | `0.2322` | — | — | — | `0.02` |
+| `digital_twin` | A | v3 | 2D | `1.6008` | `6.58` | `3.200` | — | `0.0540` | `0.0047` | `57.2%` | `1.490` | `0.26` | `0.26` |
+| `digital_twin` | B | v3 | **3D** | `1.8157` | `20.28` | `3.653` | `0.768` | `0.0724` | `0.0557` | `31.9%` | `3.068` | `13.77` | `13.51` |
+| `digital_twin` | C | v3 | **3D** | `1.8800` | `3.87` | `1.600` | `0.780` | `0.0547` | `0.1200` | `74.8%` | `2.260` | `1.20` | `1.20` |
+| `digital_twin` | D | v3 | **3D** | `1.8201` | `10.65` | `3.200` | `0.824` | `0.0528` | `0.0601` | `30.7%` | **`0.727`** | `0.63` | `0.63` |
+| `digital_twin` | E | v3 | 2D | `1.5459` | `11.80` | `5.500` | — | `0.1212` | `0.0502` | `23.3%` | `1.634` | `2.43` | `2.18` |
+| `digital_twin` | F | v3 | 2D | `1.6589` | **`14.80`** | `3.200` | — | `0.0640` | `0.0628` | **`3.7%`** | `1.160` | `2.63` | `2.37` |
+| `digital_twin` | G | v3 | **3D** | `1.8007` | `10.04` | `3.590` | `0.838` | `0.0695` | `0.0407` | `34.7%` | `1.026` | `2.19` | `1.31` |
+| `digital_twin` | **Cons-3D** | `consensus` (v2) | **3D** | `1.7688` | `11.09` | `3.155` | `0.674` | `0.0507` | `0.0088` | `27.9%` | `0.944` | `46.96` | `0.01` |
+| `digital_twin` | **Cons-3D** | `consensus_v3` | **3D** | `1.8143` | `13.18` | `3.497` | `0.791` | `0.0498` | `0.0543` | `14.3%` | **`0.726`** | **`16.91`** | `0.01` |
+| `real_stem` | A | v3 | 2D | `1.5888` | `5.60` | `3.200` | — | `0.0657` | — | — | — | `1.31` | `1.31` |
+| `real_stem` | B | v3 | **3D** | `1.7340` | `28.93` | `3.804` | `0.680` | `0.1185` | — | — | — | `16.96` | `15.65` |
+| `real_stem` | C | v3 | **3D** | `1.5800` | `9.02` | `2.314` | `0.600` | `0.1466` | — | — | — | `20.53` | `20.53` |
+| `real_stem` | D | v3 | **3D** | **`1.7667`** | **`19.47`** | `3.200` | `0.756` | `0.1067` | — | — | — | `0.40` | `0.40` |
+| `real_stem` | E | v3 | 2D | `1.5891` | `11.30` | `5.500` | — | `0.0647` | — | — | — | `2.39` | `1.07` |
+| `real_stem` | F | v3 | 2D | `1.5970` | `11.91` | `3.200` | — | `0.0969` | — | — | — | `1.47` | `0.16` |
+| `real_stem` | G | v3 | **3D** | **`1.7145`** | **`18.63`** | `3.681` | `0.747` | `0.1230` | — | — | — | `2.43` | `0.72` |
+| `real_stem` | **Cons-3D** | `consensus` (v2) | **3D** | `1.6996` | `15.34` | `3.116` | `0.682` | `0.1031` | — | — | — | `48.53` | `0.01` |
+| `real_stem` | **Cons-3D** | `consensus_v3` | **3D** | **`1.7235`** | `21.66` | `3.635` | `0.677` | `0.1068` | — | — | — | **`38.62`** | `0.01` |
+
+*(Full 46-row `v1` + `v2` + `v3` + Consensus comparison lives in [`results/phase3/comparison_v1_v2_v3.csv`](results/phase3/comparison_v1_v2_v3.csv) and [`results/phase3/dashboard.html`](results/phase3/dashboard.html).)*

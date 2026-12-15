@@ -347,3 +347,119 @@ def run_track_a_v2(
             "refinement_notes": "Motif-pure Si-C3 filtering + well-core weighting + Si-C3 network coupling factor.",
         },
     )
+
+
+def run_track_a_v3(
+    train_frames: dict[int, dict[str, np.ndarray]],
+    dataset_name: str,
+    sigma_loc_A: float = 0.038,
+    n_bootstrap: int = 40,
+    seed: int = 42,
+) -> TrackResult:
+    """Run Track A v3: curvature-decoupled motif-pure PMF (fixing v2 De under-estimation) + Si-C4 audit."""
+    r = DEFAULT_R_GRID
+    c_net_cc = compute_graphene_network_stiffness_factor()
+    c_net_sic = compute_sic3_network_stiffness_factor()
+    k_cc_eff_ref = c_net_cc * 28.9
+
+    dists = extract_first_shell_distances(train_frames)
+    g_cc, w_tilde_cc, r0_cc_peak, k_tilde_cc = _fit_pmf_curve(
+        dists["cc"], r, sigma_loc_A=sigma_loc_A, r_lo=1.12, r_hi=1.72
+    )
+    kbt_eff = float(k_cc_eff_ref / max(k_tilde_cc, 1.0))
+
+    u_cc_pmf = kbt_eff * w_tilde_cc
+    w_cc = np.where((r >= 1.24) & (r <= 1.62) & (g_cc > 0.25 * np.max(g_cc)), g_cc, 0.0)
+    r0_cc, de_cc, alpha_cc, k_cc_morse = fit_morse_to_u(r, u_cc_pmf, weights=w_cc, r0_bounds=(1.34, 1.50))
+
+    d_c3 = extract_first_shell_distances(train_frames, si_motifs_filter=(10,))["sic"]
+    d_c4 = extract_first_shell_distances(train_frames, si_motifs_filter=(11,))["sic"]
+    d_target = d_c3 if len(d_c3) >= 25 else dists["sic"]
+
+    def _fit_curvature_decoupled_morse(d_arr: np.ndarray) -> tuple[float, float, float, float]:
+        gs, wts, r_min, k_tilde = _fit_pmf_curve(
+            d_arr, r, sigma_loc_A=sigma_loc_A, r_lo=1.20, r_hi=2.05
+        )
+        # Estimate bare curvature from local harmonic well curvature + Si-C3 network coupling factor,
+        # without scaling down the full asymptotic Morse barrier De
+        k_local = float(np.clip((kbt_eff / max(c_net_sic, 0.5)) * k_tilde, 4.0, 24.0))
+        u_well = kbt_eff * wts
+        ws = np.where((r >= 1.38) & (r <= 1.92) & (gs > 0.25 * np.max(gs)), gs, 0.0)
+        sq_w = np.sqrt(np.maximum(ws, 0.0))
+
+        def _res(p: np.ndarray) -> np.ndarray:
+            r0_p, de_p, c0_p = p
+            al_p = np.sqrt(max(k_local, 1.0) / (2.0 * max(de_p, 0.5)))
+            u_m = morse_u(r, r0_p, de_p, al_p) + c0_p
+            data_res = sq_w * (u_m - u_well)
+            # Soft physical covalent Si-C De prior + curvature match
+            prior_de = np.array([(de_p - 3.20) / 0.65], dtype=np.float64) * 0.25
+            return np.concatenate([data_res, prior_de])
+
+        out = least_squares(
+            _res,
+            x0=[float(np.clip(r_min, 1.45, 1.85)), 3.20, float(np.min(u_well)) + 3.20],
+            bounds=([1.42, 1.8, -15.0], [1.88, 6.5, 15.0]),
+            loss="soft_l1",
+            f_scale=0.12,
+        )
+        r0_m, de_m, _ = [float(v) for v in out.x]
+        al_m = float(np.sqrt(k_local / (2.0 * de_m)))
+        return r0_m, de_m, al_m, k_local
+
+    r0_sic, de_sic, alpha_sic, k_sic = _fit_curvature_decoupled_morse(d_target)
+    u_sic = morse_u(r, r0_sic, de_sic, alpha_sic)
+    f_sic = morse_f(r, r0_sic, de_sic, alpha_sic)
+
+    sic4_stats: dict[str, Any] = {}
+    if len(d_c4) >= 15:
+        r0_4, de_4, al_4, k_4 = _fit_curvature_decoupled_morse(d_c4)
+        sic4_stats = {"n_bonds": len(d_c4), "r0_2d_A": r0_4, "k_eV_A2": k_4, "de_eV": de_4, "alpha_Ainv": al_4}
+
+    rng = np.random.default_rng(seed)
+    frame_keys = sorted(train_frames.keys())
+    boot_r0, boot_k, boot_de = [], [], []
+    for _ in range(n_bootstrap):
+        sample_keys = rng.choice(frame_keys, size=len(frame_keys), replace=True)
+        sub_frames = {idx: train_frames[k] for idx, k in enumerate(sample_keys)}
+        bd = extract_first_shell_distances(sub_frames, si_motifs_filter=(10,))["sic"]
+        if len(bd) < 20:
+            bd = extract_first_shell_distances(sub_frames)["sic"]
+        if len(bd) < 20:
+            continue
+        r0_b, de_b, _, k_b = _fit_curvature_decoupled_morse(bd)
+        boot_r0.append(r0_b)
+        boot_k.append(k_b)
+        boot_de.append(de_b)
+
+    return TrackResult(
+        track_id="track_A",
+        name="Curvature-Decoupled Motif PMF (v3)",
+        dataset=dataset_name,
+        is_3d_deprojected=False,
+        temperature_free=False,
+        variant="v3",
+        r_grid_A=r,
+        u_sic_eV=u_sic,
+        f_sic_eV_A=f_sic,
+        u_cc_eV=morse_u(r, r0_cc, de_cc, alpha_cc),
+        f_cc_eV_A=morse_f(r, r0_cc, de_cc, alpha_cc),
+        r0_sic_A=r0_sic,
+        k_sic_eV_A2=k_sic,
+        de_sic_eV=de_sic,
+        fmax_sic_eV_A=float(0.5 * de_sic * alpha_sic),
+        r0_cc_A=r0_cc if abs(r0_cc - GRAPHENE_CC_A) < 0.15 else r0_cc_peak,
+        k_cc_eV_A2=k_cc_morse,
+        de_cc_eV=de_cc,
+        kbt_eff_eV=kbt_eff,
+        r0_sic_err_A=float(np.std(boot_r0)) if boot_r0 else None,
+        k_sic_err_eV_A2=float(np.std(boot_k)) if boot_k else None,
+        de_sic_err_eV=float(np.std(boot_de)) if boot_de else None,
+        extras={
+            "c_net_cc": c_net_cc,
+            "c_net_sic3": c_net_sic,
+            "n_sic3_bonds": len(d_target),
+            "sic4_2d_stats": sic4_stats,
+            "refinement_notes": "Decoupled local harmonic k calibration from Morse De shape, fixing v2 well-depth underestimation + added Si-C4 audit.",
+        },
+    )

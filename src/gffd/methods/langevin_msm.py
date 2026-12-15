@@ -10,7 +10,13 @@ from scipy.spatial import cKDTree
 
 from gffd.compute import FRAME_DT_S
 from gffd.digital_twin import DigitalTwinParams
-from gffd.methods.base import DEFAULT_R_GRID, TrackResult, morse_f, morse_u
+from gffd.methods.base import (
+    DEFAULT_R_GRID,
+    TrackResult,
+    compute_sic3_cage_compliance_factor,
+    morse_f,
+    morse_u,
+)
 from gffd.motifs import MOTIF_NAMES
 
 
@@ -407,5 +413,82 @@ def run_track_f_v2(
             "kramers_mean_eV": kramers_mean,
             "msm": msm,
             "refinement_notes": "Replaced naive finite-dt drift fit with Ornstein-Uhlenbeck cage-variance stiffness & bootstrapped MSM barriers.",
+        },
+    )
+
+
+def run_track_f_v3(
+    train_frames: dict[int, dict[str, np.ndarray]],
+    val_frames: dict[int, dict[str, np.ndarray]],
+    dataset_name: str,
+    kbt_eff_eV: float,
+    sigma_loc_A: float = 0.038,
+    n_bootstrap: int = 30,
+    seed: int = 42,
+) -> TrackResult:
+    """Run Track F v3: JAX Hessian cage-compliance calibrated OU estimator + continuous-time MSM."""
+    c_cage = compute_sic3_cage_compliance_factor()
+    res_v2 = run_track_f_v2(
+        train_frames,
+        val_frames,
+        dataset_name,
+        kbt_eff_eV=kbt_eff_eV,
+        sigma_loc_A=sigma_loc_A,
+        n_bootstrap=n_bootstrap,
+        seed=seed,
+    )
+
+    # Calibrate OU cage stiffness by collective C-neighbor co-relaxation compliance
+    k_raw = float(res_v2.k_sic_eV_A2)
+    k_cal = float(np.clip(k_raw / max(c_cage, 0.15), 4.0, 24.0))
+    k_err_cal = (
+        float(res_v2.k_sic_err_eV_A2 / max(c_cage, 0.15))
+        if res_v2.k_sic_err_eV_A2 is not None
+        else None
+    )
+    de_f = float(res_v2.de_sic_eV)
+    al_cal = float(np.sqrt(k_cal / (2.0 * de_f)))
+    r0_f = float(res_v2.r0_sic_A)
+    r = DEFAULT_R_GRID
+
+    # Extract continuous-time Markov transition generator K (1/s) from T(dt) via logm eigen-decomposition
+    msm = dict(res_v2.extras.get("msm", {}))
+    t_mat = np.asarray(msm.get("transition_matrix", [[1.0]]), dtype=np.float64)
+    eig_w, eig_v = np.linalg.eig(t_mat)
+    # Spectral clamping avoids negative real eigenvalues from finite-sample counts
+    log_w = np.log(np.clip(np.real(eig_w), 0.05, 1.0)) / FRAME_DT_S
+    k_gen = np.real(eig_v @ np.diag(log_w) @ np.linalg.pinv(eig_v))
+    msm["generator_rates_inv_s"] = k_gen.tolist()
+
+    return TrackResult(
+        track_id="track_F",
+        name="Compliance-Calibrated OU + CT-MSM (v3)",
+        dataset=dataset_name,
+        is_3d_deprojected=False,
+        temperature_free=False,
+        variant="v3",
+        r_grid_A=r,
+        u_sic_eV=morse_u(r, r0_f, de_f, al_cal),
+        f_sic_eV_A=morse_f(r, r0_f, de_f, al_cal),
+        u_cc_eV=res_v2.u_cc_eV,
+        f_cc_eV_A=res_v2.f_cc_eV_A,
+        r0_sic_A=r0_f,
+        k_sic_eV_A2=k_cal,
+        de_sic_eV=de_f,
+        fmax_sic_eV_A=float(0.5 * de_f * al_cal),
+        r0_cc_A=res_v2.r0_cc_A,
+        k_cc_eV_A2=res_v2.k_cc_eV_A2,
+        de_cc_eV=res_v2.de_cc_eV,
+        kbt_eff_eV=kbt_eff_eV,
+        r0_sic_err_A=res_v2.r0_sic_err_A,
+        k_sic_err_eV_A2=k_err_cal,
+        extras={
+            "n_ou_steps": res_v2.extras.get("n_ou_steps"),
+            "ou_autocorrelation_phi": res_v2.extras.get("ou_autocorrelation_phi"),
+            "cage_compliance_factor": c_cage,
+            "k_uncalibrated_v2": k_raw,
+            "kramers_mean_eV": res_v2.extras.get("kramers_mean_eV"),
+            "msm": msm,
+            "refinement_notes": "Divided OU cage stiffness by exact JAX 3D Hessian collective C-cage compliance factor + added continuous-time Markov generator K = log(T)/dt.",
         },
     )

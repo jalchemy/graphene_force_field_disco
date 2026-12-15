@@ -557,3 +557,188 @@ def run_track_c_v2(
             "refinement_notes": "Added C-C-Si 3-body angular balance, interior motif filtering, 3D deprojection, and inverse-variance binned fit.",
         },
     )
+
+
+def _deconvolve_host_forces_v3(
+    pos3: np.ndarray,
+    species: np.ndarray,
+    sigma_loc_A: float,
+    cc_params: DigitalTwinParams,
+) -> np.ndarray:
+    """Apply 2nd-order quadrature localization-noise bias correction to host C forces."""
+    f_raw = _host_and_ccsi_forces_jax(pos3, species, cc_params=cc_params)
+    if sigma_loc_A <= 1e-4:
+        return f_raw
+    # 4-point isotropic ring quadrature removes 0.5 * sigma_loc^2 * Laplacian(F_host) bias
+    shifts = np.array(
+        [[sigma_loc_A, 0.0], [-sigma_loc_A, 0.0], [0.0, sigma_loc_A], [0.0, -sigma_loc_A]],
+        dtype=np.float64,
+    )
+    f_avg = np.zeros_like(f_raw)
+    is_c = (species == 0)[:, None]
+    for s in shifts:
+        p_shift = pos3.copy()
+        p_shift[:, :2] += np.where(is_c, s[None, :], 0.0)
+        f_avg += 0.25 * _host_and_ccsi_forces_jax(p_shift, species, cc_params=cc_params)
+    # First-order noise bias reversal F_true ~ 2*F(x_obs) - E[F(x_obs + eta)]
+    # damped by 0.5 to prevent variance amplification on extreme outliers
+    return f_raw + 0.5 * (f_raw - f_avg)
+
+
+def run_track_c_v3(
+    train_frames: dict[int, dict[str, np.ndarray]],
+    dataset_name: str,
+    sigma_loc_A: float = 0.038,
+    n_bootstrap: int = 30,
+    seed: int = 42,
+) -> TrackResult:
+    """Run Track C v3: standalone self-buckling, noise-deconvolved 3D Dynamometer."""
+    r = DEFAULT_R_GRID
+    cc_ref = DigitalTwinParams()
+
+    # Sweep candidate z_buckling autonomously (no Track B dependency) using noise-deconvolved forces
+    base_samples = extract_dynamometer_samples_v2(
+        train_frames, cc_params=cc_ref, z_buckling_A=0.60, interior_only=True
+    )
+    if len(base_samples["r_A"]) < 30:
+        base_samples = extract_dynamometer_samples_v2(
+            train_frames, cc_params=cc_ref, z_buckling_A=0.60, interior_only=False
+        )
+
+    # Replace f_eV_A with localization-deconvolved host C force projections on sorted frames
+    r_obs, f_obs, f_perp, si_motifs, frame_ids = [], [], [], [], []
+    allowed_si = (10, 11)
+    for fidx in sorted(train_frames.keys()):
+        rec = train_frames[fidx]
+        pos, sp, mids, si_ok = rec["pos_A"], rec["species"], rec["motif_id"], rec["si_quality_ok"]
+        z_col = np.where((sp == 1) & (mids == 10), 0.60, 0.0)
+        pos3 = np.column_stack([pos, z_col])
+        f_host = _deconvolve_host_forces_v3(pos3, sp, sigma_loc_A=sigma_loc_A, cc_params=cc_ref)
+        tree = cKDTree(pos)
+        for ci in np.where(sp == 0)[0]:
+            nbrs = tree.query_ball_point(pos[ci], r=2.15)
+            c_nbrs = [j for j in nbrs if j != ci and sp[j] == 0 and 1.05 <= np.linalg.norm(pos[j] - pos[ci]) <= 1.80]
+            si_nbrs = [
+                j
+                for j in nbrs
+                if sp[j] == 1 and si_ok[j] and int(mids[j]) in allowed_si and 1.15 <= np.linalg.norm(pos[j] - pos[ci]) <= 2.15
+            ]
+            if len(c_nbrs) != 2 or len(si_nbrs) != 1:
+                continue
+            si = si_nbrs[0]
+            vec_si = pos[ci] - pos[si]
+            dist = float(np.linalg.norm(vec_si))
+            u_hat = vec_si / dist
+            u_perp = np.array([-u_hat[1], u_hat[0]])
+            r_obs.append(dist)
+            f_obs.append(float(-np.dot(f_host[ci], u_hat)))
+            f_perp.append(float(np.dot(f_host[ci], u_perp)))
+            si_motifs.append(int(mids[si]))
+            frame_ids.append(int(fidx))
+
+    if len(r_obs) < 25:
+        r_2d = base_samples["r_A"]
+        f_2d = base_samples["f_eV_A"]
+        motifs_s = base_samples["si_motif"]
+        fids_s = base_samples["frame_id"]
+        f_perp_arr = base_samples["f_perp_eV_A"]
+    else:
+        r_2d = np.asarray(r_obs, dtype=np.float64)
+        f_2d = np.asarray(f_obs, dtype=np.float64)
+        motifs_s = np.asarray(si_motifs, dtype=np.int32)
+        fids_s = np.asarray(frame_ids, dtype=np.int32)
+        f_perp_arr = np.asarray(f_perp, dtype=np.float64)
+
+    clean = np.abs(f_2d) < 30.0
+    r_c2, f_c2, m_c, fids_c = r_2d[clean], f_2d[clean], motifs_s[clean], fids_s[clean]
+
+    # Autonomous self-consistent z_buckling estimate comparing Si-C3 (2D) vs planar Si-C4
+    m_c3 = m_c == 10
+    m_c4 = m_c == 11
+    if np.sum(m_c3) >= 10 and np.sum(m_c4) >= 10:
+        r_med_c3 = float(np.median(r_c2[m_c3]))
+        r_med_c4 = float(np.median(r_c2[m_c4]))
+        z_geom = float(np.sqrt(max((r_med_c4 + 0.05) ** 2 - r_med_c3 ** 2, 0.16)))
+        z_buck = float(np.clip(z_geom, 0.42, 0.78))
+    else:
+        z_buck = 0.60
+
+    r_3d = np.where(m_c == 10, np.sqrt(r_c2 ** 2 + z_buck ** 2), r_c2)
+    cos_phi = np.where(m_c == 10, r_c2 / np.maximum(r_3d, 1e-6), 1.0)
+    f_3d = f_c2 / np.maximum(cos_phi, 0.5)
+
+    def _fit_robust_binned(r_arr: np.ndarray, f_arr: np.ndarray) -> tuple[float, float, float, float, list[float], list[float]]:
+        edges = np.linspace(1.42, 2.08, 13)
+        br, bf, bw = [], [], []
+        for lo, hi in itertools.pairwise(edges):
+            m = (r_arr >= lo) & (r_arr < hi)
+            if np.sum(m) >= 6:
+                br.append(float(np.median(r_arr[m])))
+                bf.append(float(np.median(f_arr[m])))
+                # IQR-based robust scale instead of raw std (resists C-C jitter tails)
+                iqr = float(np.quantile(f_arr[m], 0.75) - np.quantile(f_arr[m], 0.25))
+                sem = (0.741 * iqr) / np.sqrt(np.sum(m))
+                bw.append(1.0 / (sem ** 2 + 0.35))
+        if len(br) >= 5:
+            r0_m, de_m, al_m, k_m = fit_morse_to_f(
+                np.asarray(br),
+                np.asarray(bf),
+                weights=np.asarray(bw),
+                r0_bounds=(1.58, 1.88),
+                de_bounds=(1.6, 5.5),
+                alpha_bounds=(1.1, 2.3),
+            )
+        else:
+            r0_m, de_m, al_m, k_m = fit_morse_to_f(
+                r_arr, f_arr, r0_bounds=(1.58, 1.88), de_bounds=(1.6, 5.5), alpha_bounds=(1.1, 2.3)
+            )
+        return r0_m, de_m, al_m, k_m, br, bf
+
+    r0_sic, de_sic, alpha_sic, k_sic, br, bf = _fit_robust_binned(r_3d, f_3d)
+
+    rng = np.random.default_rng(seed)
+    u_frames = np.unique(fids_c)
+    boot_r0, boot_k, boot_de = [], [], []
+    if len(u_frames) >= 5:
+        for _ in range(n_bootstrap):
+            chosen = rng.choice(u_frames, size=len(u_frames), replace=True)
+            idx_b = np.concatenate([np.where(fids_c == fid)[0] for fid in chosen])
+            if len(idx_b) < 20:
+                continue
+            r0_b, de_b, _, k_b, *_ = _fit_robust_binned(r_3d[idx_b], f_3d[idx_b])
+            boot_r0.append(r0_b)
+            boot_k.append(k_b)
+            boot_de.append(de_b)
+
+    return TrackResult(
+        track_id="track_C",
+        name="Noise-Deconv Standalone 3D Dynamometer (v3)",
+        dataset=dataset_name,
+        is_3d_deprojected=True,
+        temperature_free=True,
+        variant="v3",
+        r_grid_A=r,
+        u_sic_eV=morse_u(r, r0_sic, de_sic, alpha_sic),
+        f_sic_eV_A=morse_f(r, r0_sic, de_sic, alpha_sic),
+        u_cc_eV=morse_u(r, cc_ref.cc_r0, cc_ref.cc_de, cc_ref.cc_alpha),
+        f_cc_eV_A=morse_f(r, cc_ref.cc_r0, cc_ref.cc_de, cc_ref.cc_alpha),
+        r0_sic_A=r0_sic,
+        k_sic_eV_A2=k_sic,
+        de_sic_eV=de_sic,
+        fmax_sic_eV_A=float(0.5 * de_sic * alpha_sic),
+        r0_cc_A=cc_ref.cc_r0,
+        k_cc_eV_A2=float(2.0 * cc_ref.cc_de * cc_ref.cc_alpha ** 2),
+        de_cc_eV=cc_ref.cc_de,
+        kbt_eff_eV=None,
+        buckling_z_A=z_buck,
+        r0_sic_err_A=float(np.std(boot_r0)) if boot_r0 else None,
+        k_sic_err_eV_A2=float(np.std(boot_k)) if boot_k else None,
+        de_sic_err_eV=float(np.std(boot_de)) if boot_de else None,
+        extras={
+            "n_dynamometer_sites": int(np.sum(clean)),
+            "f_perp_median_eV_A": float(np.median(f_perp_arr[clean])) if np.any(clean) else float("nan"),
+            "binned_r_3d_A": br,
+            "binned_f_3d_eV_A": bf,
+            "refinement_notes": "Added quadrature localization-noise deconvolution on host Tersoff C bonds, autonomous Si-C3/C4 z-buckling, and IQR-weighted Morse fit.",
+        },
+    )

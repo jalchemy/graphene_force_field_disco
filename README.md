@@ -43,28 +43,29 @@ Every method is validated against **4 independent pillars**:
 
 ---
 
-## 3. Phase 3 Refinements (`v1` -> `v2`), Joint 3D Consensus & Interactive Dashboard
+## 3. Phase 3 Refinements (`v1` -> `v2` -> `v3`), Joint 3D Consensus & Interactive Dashboard
 
-Phase 3 implemented targeted physics refinements (`v2`) across **all 7 tracks** while keeping `v1` baselines side by side, unified 3D-to-2D projection scoring for held-out validation, and constructed a Twin-calibrated **Joint 3D Consensus Force Field** (`src/gffd/methods/consensus.py`) with 16th–84th percentile ($\pm 1\sigma$) epistemic uncertainty bands:
+Phase 3 implemented targeted physics refinements (`v2` and `v3`) across **all 7 tracks** while keeping `v1` baselines intact, unified 3D-to-2D projection scoring for held-out validation, recorded both marginal `self_runtime_s` and cumulative end-to-end `pipeline_runtime_s` (accounting for all prerequisite tracks in Consensus), and built parameter-weighted **Joint 3D Consensus Force Fields** (`src/gffd/methods/consensus.py`) with $\pm 1\sigma$ uncertainty bands:
 
-- **Consensus 3D Si–C Force Field (Digital Twin Blind Recovery):**
-  - **`r0_3D = 1.7688 ± 0.0820 Å`** (`|Δr0| = 0.0088 Å` vs `1.760 Å` ground truth)
-  - **`k_3D = 11.09 ± 3.74 eV/Å²`** (`177.7 ± 59.9 N/m`), **`De_3D = 3.155 ± 0.619 eV`** (vs `3.20 eV` truth), **`z_Si-C3 = 0.674 ± 0.156 Å`**
-  - **Best overall Twin Force RMSE (`0.944 eV/Å`)**, beating every individual `v1` and `v2` track.
-- **Consensus 3D Si–C Force Field (Real HAADF-STEM):**
-  - **`r0_3D = 1.6996 ± 0.0741 Å`**, **`k_3D = 15.34 ± 7.41 eV/Å²`** (`245.7 ± 118.7 N/m`), **`De_3D = 3.116 ± 0.510 eV`**, **`F_max = 1.978 ± 0.463 eV/Å`** (`3.17 ± 0.74 nN`), **`z_Si-C3 = 0.682 ± 0.078 Å`**
-  - Explicitly contrasts against the 2D-projected (`v2` Tracks A, E, F) consensus (**`r0_2D = 1.5813 ± 0.0113 Å`, `k_2D = 3.85 ± 1.61 eV/Å²`**), demonstrating consistent $\sqrt{r_{\text{2D}}^2 + z^2}$ geometric foreshortening.
-- **Key `v1 -> v2` Method Breakthroughs:**
-  - **Track B (`v2` 5-Observable 3D IBI):** Improved Digital Twin `|Δk|/k` from `15.0% -> 8.4%` (`14.08` vs `15.38 eV/Å²`); Real STEM `r0_3D = 1.7797 Å`, `k = 14.79 eV/Å²`, `De = 3.430 eV`, `z = 0.784 Å`.
-  - **Track D (`v2` Lattice Green's Dipole):** Cut Digital Twin force RMSE from `4.951 -> 1.553 eV/Å` and Real STEM `W1` from `0.1442 -> 0.1136 Å` (`z = 0.620 Å`, `0.58 s`).
-  - **Track E (`v2` Physics-Residual E(2) DSM):** Eliminated the `v1` `42.26 eV/Å²` / `12.0 eV` temperature-inflation blowup (`k_3D` error on Twin dropped from `109.0% -> 5.9%`; Real STEM `W1 = 0.0331 Å`).
-  - **Track F (`v2` OU Cage Variance + Bootstrapped MSM):** Replaced decorrelated finite-difference drift with site-offset-invariant OU increments, dropping `W1` to **`0.0113 Å` (Digital Twin)** and **`0.0245 Å` (Real STEM)** (`r0_2D = 1.5970 Å`, `0.25 s`).
-  - **Track G (`v2` Robust Outlier-Mixture Latent-3D):** Unpinned Real STEM from lower bounds (`r0`: `1.5500 -> 1.6684 Å`, `De`: `1.500 -> 3.171 eV`, `z = 0.626 Å`) and halved Digital Twin `|Δr0|` (`0.0681 -> 0.0331 Å`).
-  - **Track C (`v2` 3-Body C–C–Si Dynamometer):** Cut `Si-C4` transverse 3-body bias `>10×` in equilibrium tests and improved Twin `W1` from `0.2104 -> 0.0494 Å`.
+- **`consensus_v3` Si–C Force Field (Digital Twin Blind Recovery):**
+  - **Best overall Twin Force RMSE (`0.726 eV/Å`)**, beating `consensus` (`0.944 eV/Å`) and `v1` (`1.193 eV/Å`), with **`k_3D = 13.18 ± 5.48 eV/Å²`** (`211.1 ± 87.8 N/m`, `14.3%` error vs `15.38 eV/Å²` truth), **`r0_3D = 1.8143 ± 0.0224 Å`**, **`De_3D = 3.50 ± 0.53 eV`**, **`z_Si-C3 = 0.791 ± 0.027 Å`**.
+  - **Cumulative pipeline runtime:** **`16.91 s`** (`agg = 0.011 s`, down ~2.8× from `v2` Consensus `46.96 s` thanks to JAX-gradient Track B `v3`).
+- **`consensus_v3` Si–C Force Field (Real HAADF-STEM):**
+  - **`r0_3D = 1.7235 ± 0.0484 Å`** (inside DFT range `1.72–1.80 Å`), **`k_3D = 21.66 ± 6.04 eV/Å²`** (`347.0 ± 96.8 N/m`), **`De_3D = 3.635 ± 0.43 eV`**, **`F_max = 3.035 eV/Å`** (`4.86 nN`), **`z_Si-C3 = 0.677 Å`**.
+  - **Cumulative pipeline runtime:** **`38.62 s`** (`agg = 0.012 s`), compared against `48.53 s` for `v2` Consensus.
+  - Explicitly contrasts against 2D-projected (`v3` Tracks A, E, F) estimates (`r0_2D = 1.5888–1.5970 Å`), reflecting $\sqrt{r_{\text{2D}}^2 + z^2}$ geometric foreshortening.
+- **Key `v3` Breakthroughs Across Tracks A–G:**
+  - **Track A (`v3` Curvature-Decoupled PMF):** Fixed `v2`'s `De = 0.60 eV` collapse (`De = 3.20 eV`, `k = 6.58 / 5.60 eV/Å²`, `r0_2D = 1.6008 / 1.5888 Å`, `1.31 s`).
+  - **Track B (`v3` JAX-Grad 3D IBI):** Analytical `jax.value_and_grad` + L-BFGS-B cut runtime `~2.7×` (`40.95 s -> 15.65 s` STEM, `38.07 s -> 13.51 s` Twin).
+  - **Track C (`v3` Noise-Deconvolved Standalone 3D Dynamometer):** Quadature localization deconvolution + autonomous `Si-C3/C4` $z$-buckling cut Real STEM $W_1$ from `0.2699 -> 0.1466 Å` (`De = 2.314 eV`, `z = 0.600 Å`, zero Track B dependency).
+  - **Track D (`v3` Multipole Eshelby-Kanzaki):** Added $1/r + D/r^3 + \cos(3\theta)/r^2$ core terms (`F_RMSE = 0.727 eV/Å` on Twin; **`r0_3D = 1.7667 Å`, `k = 19.47 eV/Å²`, $W_1 = 0.1067\,\text{Å}$** on Real STEM in `0.40 s`).
+  - **Track E (`v3` Quintic Smooth Multi-Atom DSM):** Removed `v2`'s `2.0 Å` tail cusp, halving Twin $W_1$ (`0.2365 -> 0.1212 Å`, `k = 11.80 / 11.30 eV/Å²`, `r0_2D = 1.546 / 1.589 Å`).
+  - **Track F (`v3` Compliance-Calibrated OU + CT-MSM):** Dividing by the exact JAX 3D Hessian collective cage compliance (`c_cage = 0.210`) brought stiffness to **`14.80 eV/Å²`** (`3.8%` error vs Twin truth!) and **`11.91 eV/Å²`** on Real STEM (`1.47 s` pipeline).
+  - **Track G (`v3` Dipole-Anchored Latent-3D + Symbolic):** Anchored by Track D's temperature-free `(r0, k)` prior (`F_RMSE = 1.026 eV/Å` on Twin; **`r0_3D = 1.7145 Å`, `k = 18.63 eV/Å²`, `De = 3.681 eV`** on Real STEM, `2.43 s` pipeline).
 
-Explore all 30 variants (`v1`, `v2`, `consensus_3d` across Digital Twin & Real STEM), interactive force/residual curves, Pareto accuracy-vs-compute trade-offs, and sortable metrics in the self-contained HTML dashboard:
+Explore all 46 records (`v1`, `v2`, `v3`, `consensus`, `consensus_v3` across Digital Twin & Real STEM), interactive force/residual curves, Pareto accuracy-vs-cumulative-compute trade-offs (`Cumulative Pipeline` vs `Self` timing toggle), and sortable metrics in the self-contained HTML dashboard:
 - **Interactive Dashboard:** [`results/phase3/dashboard.html`](results/phase3/dashboard.html)
-- **Tables & Summary Figures:** [`results/phase3/comparison_v1_v2.csv`](results/phase3/comparison_v1_v2.csv), [`results/phase3/consensus_summary.json`](results/phase3/consensus_summary.json), [`results/phase3/figures/`](results/phase3/figures/)
+- **Tables & Summary Figures:** [`results/phase3/comparison_v1_v2_v3.csv`](results/phase3/comparison_v1_v2_v3.csv), [`results/phase3/consensus_summary.json`](results/phase3/consensus_summary.json), [`results/phase3/figures/`](results/phase3/figures/)
 
 *(Phase 2 breadth-first baseline tables remain archived in [`results/phase2/`](results/phase2/).)*
 
