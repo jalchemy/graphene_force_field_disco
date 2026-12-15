@@ -1,0 +1,15 @@
+dataset,track,name,3d,t_free,r0_sic_A,k_sic_eV_A2,de_sic_eV,fmax_sic_eV_A,r0_cc_A,kbt_eff_eV,buckling_z_A,heldout_w1_sic_A,twin_r0_err_A,twin_k_rel_err,twin_f_rmse
+digital_twin,track_A,Deconvolved Boltzmann PMF,False,False,1.608,6.76,0.826,0.835,1.4251,0.1315,,0.0299,0.0119,0.56,1.363
+digital_twin,track_B,3D Forward-Projection + IBI,True,False,1.8395,13.07,3.169,2.275,1.42,0.1315,0.806,0.1686,0.0795,0.15,1.193
+digital_twin,track_C,Athermal Force Balance (Dynamometer),False,True,1.95,4.04,4.121,1.443,1.42,,,0.2104,0.3539,0.737,2.14
+digital_twin,track_D,Eshelby Elastic Dipole (Kanzaki),False,True,1.7941,14.53,3.2,2.411,1.42,,0.754,0.1296,0.198,0.055,4.951
+digital_twin,track_E,E(2) Denoising Score Matching (JAX),False,False,1.5235,32.14,4.384,4.197,1.449,1.589,,0.0659,0.0726,1.09,1.936
+digital_twin,track_F,Overdamped Langevin + MSM,False,False,1.4965,5.9,2.998,1.487,1.42,0.1315,,0.1418,0.0996,0.616,1.946
+digital_twin,track_G,Latent-3D Bayesian + Symbolic,True,False,1.6919,6.15,3.797,1.709,1.42,0.1315,0.579,0.0404,0.0681,0.6,2.55
+real_stem,track_A,Deconvolved Boltzmann PMF,False,False,1.5813,2.12,0.346,0.303,1.4166,0.1052,,0.0383,,,
+real_stem,track_B,3D Forward-Projection + IBI,True,False,1.8027,14.04,3.278,2.398,1.42,0.1052,0.785,0.1855,,,
+real_stem,track_C,Athermal Force Balance (Dynamometer),False,True,1.3568,11.89,1.748,1.612,1.42,,,0.2453,,,
+real_stem,track_D,Eshelby Elastic Dipole (Kanzaki),False,True,1.7447,15.61,3.2,2.499,1.42,,0.863,0.1442,,,
+real_stem,track_E,E(2) Denoising Score Matching (JAX),False,False,1.6019,42.26,12.0,7.962,1.47,2.7885,,0.0243,,,
+real_stem,track_F,Overdamped Langevin + MSM,False,False,1.35,0.98,1.0,0.35,1.42,0.1052,,0.0759,,,
+real_stem,track_G,Latent-3D Bayesian + Symbolic,True,False,1.55,2.43,1.5,0.675,1.42,0.1052,0.398,0.0288,,,

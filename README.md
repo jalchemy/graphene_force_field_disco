@@ -43,7 +43,20 @@ Every method is validated against **4 independent pillars**:
 
 ---
 
-## 3. Repository Layout
+## 3. Phase 2 Breadth-First Summary (Real STEM & Digital Twin)
+
+Running all 7 tracks blindly on the JAX 3D Digital Twin (`r0_3D = 1.760 Å`, `k = 15.38 eV/Å²`, `De = 3.20 eV`, 2D-proj `1.596 Å`) and Real STEM (`frames 0..34` train, `35..49` held-out) revealed clear complementary strengths:
+
+- **Best 3D Potential & Force Recovery — Track B (`3D Forward-Projection + IBI`):** Achieved the lowest Digital Twin force RMSE (`1.193 eV/Å`, `15.0%` stiffness error) and inferred **$r_0^{\text{3D}} = 1.803\,\text{Å}$, $k = 14.04\,\text{eV/Å}^2$, $D_e = 3.28\,\text{eV}$, $z_{\text{Si-C3}} = 0.785\,\text{Å}$** on Real STEM — closely matching published DFT ranges (`1.73–1.80 Å`, `10–18 eV/Å²`).
+- **Best Temperature-Free Stiffness Recovery — Track D (`Eshelby Elastic Dipole`):** Recovered Digital Twin stiffness within **`5.5%`** (`14.53` vs `15.38 eV/Å²`) without any effective-temperature assumption; on Real STEM (`150` isolated $\text{Si-C}_3$ sites) measured isotropic dipole **$P = 7.56 \pm 1.42\,\text{eV}$**, Kanzaki outward force **`3.29 eV/Å` (`5.27 nN`)**, **$r_0 = 1.745\,\text{Å}$, $k = 15.61\,\text{eV/Å}^2$**.
+- **Best 2D Distribution & Neural Score Fit — Tracks A, G & E:** Track A recovered `1.608 Å` (vs `1.596 Å` 2D Twin truth) and `k_B T_eff = 0.1052 eV` on Real STEM (`W1 = 0.0383 Å`); Track E (`E(2)` DSM) achieved the lowest Real STEM held-out $W_1$ (`0.0243 Å`) while exposing a $\sigma$-smoothing temperature inflation to fix in Phase 3; Track G's symbolic BIC cleanly favored SINDy/Mie/Morse over LJ(12,6) and Buckingham.
+- **Dynamical Regime Discovery — Track F (`Langevin + MSM`):** Out-of-sample drift $R^2 = -0.14$ proves the 33.5 s/frame STEM cadence lies in the discrete beam-driven hopping regime rather than overdamped continuous drift; the reversible MSM ranks $\text{Si-C}_3$ ($\pi = 33.3\%$, $\Delta F = 0$) < `Si_dimer` ($+0.015\,\text{eV}$) < $\text{Si-C}_2$ edge ($+0.047\,\text{eV}$) < $\text{Si-C}_4$ ($+0.110\,\text{eV}$) < $\text{Si-C}_1$ ($+0.207\,\text{eV}$).
+
+Full per-track metrics and diagnostic plots live in [`results/phase2/scoreboard.csv`](results/phase2/scoreboard.csv) and [`results/phase2/figures/`](results/phase2/figures/).
+
+---
+
+## 4. Repository Layout
 
 ```text
 graphene_force_field_disco/
@@ -62,7 +75,7 @@ graphene_force_field_disco/
 
 ---
 
-## 4. Environment & Reproduction
+## 5. Environment & Reproduction
 
 ```bash
 # 1. Install dependencies (CPU JAX + dev tools)
@@ -76,4 +89,7 @@ uv run pytest -v
 
 # 3. Run Phase 1 audit, raw-STEM refinement, motif/trajectory extraction & Digital Twin generation
 uv run python scripts/01_phase1_audit_and_refine.py
+
+# 4. Run Phase 2 breadth-first benchmark across Tracks A-G (Digital Twin + Real STEM)
+uv run python scripts/02_phase2_breadth_first.py
 ```

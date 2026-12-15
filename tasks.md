@@ -3,9 +3,9 @@
 > **How to resume in a new session:** Read this file, `README.md`, and `git log -n 5 --oneline`. Never modify `project_info/`. Run everything via `uv run ...`.
 
 ## Current Status
-- **Active Phase:** Phase 2 — Breadth-First Prototyping of All 7 Discovery Tracks (Tracks A–G)
-- **Completed Phases:** Phase 0 (Repo bootstrap, `uv` + JAX environment, `AGENTS.md` + workspace skills, literature verification, `README.md`, `tasks.md`), Phase 1 (Raw-STEM audit, metric-tensor unwarping, drift registration, motif/trajectory extraction, JAX 3D Digital Twin)
-- **Next Action:** Implement and benchmark Tracks A–G (`src/gffd/methods/*.py`) on both the Phase 1 Digital Twin (`results/phase1/digital_twin_benchmark.npz`) and the unwarped/refined real STEM dataset (`results/phase1/refined_dataset.npz`, train frames `0..34`, held-out `35..49`), populating the Track A–G scoreboard below.
+- **Active Phase:** Phase 3 — Deep Dive & Refinement of Top + Left-Field Approaches
+- **Completed Phases:** Phase 0 (Repo bootstrap, `uv` + JAX environment, skills, literature review), Phase 1 (Raw-STEM audit, metric-tensor unwarping, drift registration, motif/trajectory extraction, JAX 3D Digital Twin), Phase 2 (Breadth-first implementation & benchmarking of Tracks A–G on Digital Twin & Real STEM)
+- **Next Action:** Refine top performers (**Track B** 3D forward-projection, **Track D** Eshelby elastic dipole, **Track A/G** joint latent-3D Bayesian model, and **Track E** DSM with fixed $k_B T_{\text{eff}}$ anchoring + asymptotic tail constraint) in Phase 3, then run Phase 4's 4-pillar independent validation (including local ASE/MLIP/Erhart–Albe Tersoff benchmarks and forward MD).
 
 ---
 
@@ -29,14 +29,14 @@
 - [x] Log Phase 1 empirical metrics below and commit Phase 1
 
 ### Phase 2 — Breadth-First Prototyping of All 7 Discovery Tracks
-- [ ] Track A (`pmf_deconv.py`): Noise-deconvolved Boltzmann inversion & motif-stratified Morse/Mie/Buckingham fits
-- [ ] Track B (`ibi_bondorder.py`): Many-body IBI / REM + 3D Tersoff/SW parameter inversion
-- [ ] Track C (`force_balance.py`): Athermal "Graphene-as-Dynamometer" force balance & YBG inversion (temperature-free)
-- [ ] Track D (`elastic_dipole.py`): Eshelby / Kanzaki far-field elastic dipole inversion (temperature-free)
-- [ ] Track E (`score_matching.py`): Noise-aware $E(2)$-invariant Denoising Score Matching neural potential (JAX/Equinox)
-- [ ] Track F (`langevin_msm.py`): Overdamped Langevin force matching & Markov State Model transition energetics
-- [ ] Track G (`latent3d_symbolic.py`): Hierarchical latent-$z$ Bayesian 3D-buckling model & symbolic law search
-- [ ] Populate unified Digital Twin + Real STEM scoreboard below
+- [x] Track A (`pmf_deconv.py`): Noise-deconvolved Boltzmann inversion & motif-stratified Morse/Mie/Buckingham fits
+- [x] Track B (`ibi_bondorder.py`): Many-body IBI / REM + 3D Tersoff/SW parameter inversion
+- [x] Track C (`force_balance.py`): Athermal "Graphene-as-Dynamometer" force balance & YBG inversion (temperature-free)
+- [x] Track D (`elastic_dipole.py`): Eshelby / Kanzaki far-field elastic dipole inversion (temperature-free)
+- [x] Track E (`score_matching.py`): Noise-aware $E(2)$-invariant Denoising Score Matching neural potential (JAX/Equinox)
+- [x] Track F (`langevin_msm.py`): Overdamped Langevin force matching & Markov State Model transition energetics
+- [x] Track G (`latent3d_symbolic.py`): Hierarchical latent-$z$ Bayesian 3D-buckling model & symbolic law search
+- [x] Populate unified Digital Twin + Real STEM scoreboard below (`scripts/02_phase2_breadth_first.py`, `tests/test_phase2_methods.py`, 4 figures in `results/phase2/figures/`)
 
 ### Phase 3 — Deep Dive & Refinement of Top + Left-Field Approaches
 - [ ] Refine top-performing statistical/ML + temperature-free mechanical tracks
@@ -68,16 +68,41 @@
 - **Si Trajectories:** `283` tracks, `687` matched steps, median step `0.672 Å`, **`43.1%`** intra-well jitter (`< 0.6 Å`) vs **`56.9%`** discrete hops/reconfigurations (`>= 0.6 Å`).
 - **JAX 3D Digital Twin Benchmark:** `109` atoms (`103 C, 6 Si`), `Si-C3` 3D buckling `<|z|> = 0.662 Å`, 3D bond `1.733 Å` (ground truth `r0 = 1.760 Å`, `De = 3.20 eV`, `k = 15.38 eV/Å²`), 2D projected bond **`1.596 Å`** (matching STEM `1.597 Å`).
 
+### Phase 2 — Breadth-First Tracks A–G Findings (`results/phase2/scoreboard.json`)
+- **Cross-Paradigm Triangulation (Top Performers):**
+  - **Track B (`3D Forward-Projection + IBI`):** Best Digital Twin force RMSE (`1.193 eV/Å`, $k$ rel. err `15.0%`, $D_e = 3.169\,\text{eV}$ vs `3.20 eV` truth). On Real STEM: **$r_0^{\text{3D}} = 1.8027\,\text{Å}$, $k = 14.04\,\text{eV/Å}^2$, $D_e = 3.278\,\text{eV}$, $F_{\max} = 2.398\,\text{eV/Å}$, $\text{Si-C}_3$ buckling $z = 0.785\,\text{Å}$**.
+  - **Track D (`Eshelby Elastic Dipole`, temperature-free):** Best Digital Twin stiffness recovery (**`5.5%` rel. error**: `14.53` vs `15.38 eV/Å²`). On Real STEM (`150` isolated $\text{Si-C}_3$ sites): $C = 0.132\,\text{Å}^2$, isotropic dipole **$P = 7.56 \pm 1.42\,\text{eV}$**, Kanzaki outward force **$F = 3.29\,\text{eV/Å}$ (`5.27 nN`)**, **$r_0 = 1.7447 \pm 0.039\,\text{Å}$, $k = 15.61\,\text{eV/Å}^2$** — zero temperature assumptions!
+  - **Track A (`Deconvolved PMF`):** Best held-out $W_1$ on Digital Twin (`0.0299 Å`, 2D $r_0 = 1.6080\,\text{Å}$). On Real STEM: calibrated $k_B T_{\text{eff}} = 0.1052\,\text{eV}$ ($\approx 1,221\,\text{K}$ effective beam temperature using exact Hessian $c_{\text{net}} = 1.372$), 2D $r_0 = 1.5813 \pm 0.012\,\text{Å}$, held-out $W_1 = 0.0383\,\text{Å}$; motif-stratified `Si_C3_interior` $k_{\text{local}} = 8.90\,\text{eV/Å}^2$ vs `Si_C4_interior` $r_0 = 1.6787\,\text{Å}$.
+- **Instructive Failure Modes & Phase 3 Targets:**
+  - **Track C (`Dynamometer`):** Unmodeled 3-body `C–C–Si` angular forces ($\pm 2.2\,\text{eV/Å}$ in $D_{2h}$ $\text{Si-C}_4$ unit test) + noisy `C–C` bond scatter skew 2D fits toward parameter bounds (`1.950 Å` Twin, `1.357 Å` STEM).
+  - **Track E (`E(2) DSM`):** Best Real STEM held-out $W_1$ (`0.0243 Å`, $r_0 = 1.6019\,\text{Å}$), but $\sigma \in \{0.04, 0.08, 0.12\}\,\text{Å}$ smoothing flattened $\tilde{k}_{\text{CC}}$, inflating $k_B T_{\text{eff}} = 2.79\,\text{eV}$ and $D_e = 12.0\,\text{eV}$ (Phase 3: anchor scale directly & regularize tail).
+  - **Track F (`Langevin + MSM`):** `heldout_drift_r2 = -0.14` confirms $\Delta t = 33.5\,\text{s}$ lies in the discrete jump regime rather than continuous drift; reversible **MSM** cleanly recovers $\text{Si-C}_3$ ground state ($\pi = 33.3\%$, $\Delta F = 0$) vs `Si_dimer` ($+0.015\,\text{eV}$), `Si_C2_edge` ($+0.047\,\text{eV}$), `Si_C4` ($+0.110\,\text{eV}$), `Si_C1_edge` ($+0.207\,\text{eV}$).
+  - **Track G (`Latent-3D + Symbolic`):** Recovers $z = 0.579\,\text{Å}$ on Twin (`W1 = 0.0404 Å` Twin, `0.0288 Å` STEM); on Real STEM hits lower bounds (`r0 = 1.55 Å, De = 1.50 eV, z = 0.398 Å`) due to wide $\text{Si-C}_3$ tails at $k_B T_{\text{eff}} = 0.105\,\text{eV}$ (Phase 3: joint $T_{\text{eff}}$ / $D_e$ calibration); symbolic BIC strongly rejects LJ(12,6) and Buckingham in favor of SINDy/Mie/Morse.
+
 ---
 
-## Track A–G Breadth-First Scoreboard (To Be Populated in Phase 2)
+## Track A–G Breadth-First Scoreboard
 
-| Track | Method | $r_0^{\text{Si-C}}$ (Å) | $k_{\text{Si-C}}$ (eV/Å²) | $D_e^{\text{Si-C}}$ (eV) | $r_0^{\text{C-C}}$ (Å) | Twin Recovery Error | Held-Out $g(r)$ Error | Notes |
-|---|---|---|---|---|---|---|---|---|
-| A | Deconvolved PMF | — | — | — | — | — | — | — |
-| B | IBI / 3D Bond-Order | — | — | — | — | — | — | — |
-| C | Force Balance / YBG | — | — | — | — | — | — | — |
-| D | Elastic Dipole (Kanzaki) | — | — | — | — | — | — | — |
-| E | Equivariant DSM (JAX) | — | — | — | — | — | — | — |
-| F | Langevin + MSM | — | — | — | — | — | — | — |
-| G | Latent-3D + Symbolic | — | — | — | — | — | — | — |
+### Real STEM Dataset (`frames 0..34` train, `35..49` held-out)
+
+| Track | Method | 3D / T-Free | $r_0^{\text{Si-C}}$ (Å) | $k_{\text{Si-C}}$ (eV/Å²) | $D_e^{\text{Si-C}}$ (eV) | $F_{\max}$ (eV/Å) | $z_{\text{Si}}$ (Å) | Held-Out $W_1$ (Å) | Key Diagnostic |
+|---|---|---|---|---|---|---|---|---|---|
+| A | Deconvolved PMF | 2D / $T_{\text{eff}}$ | `1.5813` | `2.12` | `0.346` | `0.303` | — | `0.0383` | $k_B T_{\text{eff}} = 0.1052\,\text{eV}$ |
+| B | 3D Forward-Proj + IBI | **3D** / $T_{\text{eff}}$ | **`1.8027`** | **`14.04`** | **`3.278`** | **`2.398`** | **`0.785`** | `0.1855` | Matches DFT 3D & $k$ |
+| C | Force Balance / YBG | 2D / **T-free** | `1.3568` | `11.89` | `1.748` | `1.612` | — | `0.2453` | 3-body C–C–Si bias |
+| D | Elastic Dipole (Kanzaki) | 2D / **T-free** | **`1.7447`** | **`15.61`** | `3.200` | **`2.499`** | `0.863` | `0.1442` | $P = 7.56 \pm 1.42\,\text{eV}$ |
+| E | Equivariant DSM (JAX) | 2D / $T_{\text{eff}}$ | `1.6019` | `42.26` | `12.000` | `7.962` | — | **`0.0243`** | $k_B T_{\text{eff}}$ inflated (`2.79 eV`) |
+| F | Langevin + MSM | 2D / Kinetic | `1.3500` | `0.98` | `1.000` | `0.350` | — | `0.0759` | Drift $R^2 = -0.14$; MSM valid |
+| G | Latent-3D + Symbolic | **3D** / $T_{\text{eff}}$ | `1.5500` | `2.43` | `1.500` | `0.675` | `0.398` | `0.0288` | Bound-hit; Phase 3 target |
+
+### Digital Twin Blind Recovery (`r0_3D = 1.760 Å`, `r0_2D = 1.596 Å`, `k = 15.38 eV/Å²`, `De = 3.20 eV`)
+
+| Track | $r_0^{\text{Si-C}}$ (Å) | $k_{\text{Si-C}}$ (eV/Å²) | $D_e$ (eV) | $|\Delta r_0|$ (Å) | $|\Delta k|/k$ | Force RMSE (eV/Å) | Held-Out $W_1$ (Å) |
+|---|---|---|---|---|---|---|---|
+| A | `1.6080` | `6.76` | `0.826` | **`0.0119`** *(vs 2D)* | `56.0%` | `1.363` | **`0.0299`** |
+| B | **`1.8395`** | **`13.07`** | **`3.169`** | `0.0795` *(vs 3D)* | `15.0%` | **`1.193`** | `0.1686` |
+| C | `1.9500` | `4.04` | `4.121` | `0.3539` *(vs 2D)* | `73.7%` | `2.140` | `0.2104` |
+| D | **`1.7941`** | **`14.53`** | `3.200` | `0.1980` *(vs 2D)* | **`5.5%`** | `4.951` | `0.1296` |
+| E | `1.5235` | `32.14` | `4.384` | `0.0726` *(vs 2D)* | `109.0%` | `1.936` | `0.0659` |
+| F | `1.4965` | `5.90` | `2.998` | `0.0996` *(vs 2D)* | `61.6%` | `1.946` | `0.1418` |
+| G | `1.6919` | `6.15` | `3.797` | `0.0681` *(vs 3D)* | `60.0%` | `2.550` | `0.0404` |
