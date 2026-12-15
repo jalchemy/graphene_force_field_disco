@@ -1,0 +1,2 @@
+Notice displayed to user: Check arXiv API Terms of Use at https://info.arxiv.org/help/api/index.html and verify individual paper licenses for any restrictions.
+Timestamp (UTC): 2026-12-15T16:05:00Z

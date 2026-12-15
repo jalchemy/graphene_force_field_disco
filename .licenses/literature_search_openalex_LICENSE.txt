@@ -1,0 +1,2 @@
+Notice displayed to user: Check OpenAlex Terms at https://help.openalex.org/ and verify individual paper licenses for any restrictions.
+Timestamp (UTC): 2026-12-15T16:05:00Z

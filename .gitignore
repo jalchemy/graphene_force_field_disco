@@ -1,0 +1,27 @@
+# Python / uv environments
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Raw binary STEM stacks (kept read-only locally in project_info/data/)
+project_info/data/*.npy
+
+# Large generated intermediate binary arrays (keep JSON/CSV summaries & PNG figures)
+results/**/*.npz
+results/**/*.npy
+data_processed/
+
+# OS / Editor
+.DS_Store
+*.swp
+*.swo
+.env
