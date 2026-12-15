@@ -60,8 +60,9 @@ def build_interactive_dashboard(
     truth_dict: dict[str, Any],
     truth_curves: dict[str, np.ndarray],
     output_html: Path,
+    phase4_summary: dict[str, Any] | None = None,
 ) -> Path:
-    """Write a 100% self-contained, zero-CDN interactive HTML dashboard for Phase 3 comparisons."""
+    """Write a 100% self-contained, zero-CDN interactive HTML dashboard for Phase 3/4 comparisons."""
     output_html.parent.mkdir(parents=True, exist_ok=True)
 
     # Convert curves to compact JSON-serializable lists (rounded to 4 decimals for clean size)
@@ -90,6 +91,7 @@ def build_interactive_dashboard(
         },
         "truth_curves": serial_truth_curves,
         "notes": REFINEMENT_NOTES,
+        "phase4": phase4_summary,
         "constants": {
             "EV_PER_A_TO_NN": EV_PER_A_TO_NN,
             "EV_PER_A2_TO_NM": EV_PER_A2_TO_NM,
@@ -339,6 +341,14 @@ def build_interactive_dashboard(
         <tbody></tbody>
       </table>
     </div>
+  </div>
+
+  <div class="panel" id="phase4-panel" style="display:none;">
+    <div class="panel-head">
+      <span class="panel-title">Phase 4 Independent Validation: Forward 3D MD, Erhart-Albe Tersoff &amp; OOD Generalization</span>
+      <span class="badge good">4-Pillar + OOD Suite</span>
+    </div>
+    <div class="table-scroll" id="phase4-tables"></div>
   </div>
 </div>
 
@@ -890,8 +900,54 @@ def build_interactive_dashboard(
     renderTable();
   }});
 
+  function renderPhase4() {{
+    const p4 = DATA.phase4;
+    const panel = document.getElementById("phase4-panel");
+    if (!p4 || !panel) return;
+    panel.style.display = "block";
+    const p2 = (p4.pillar2 && p4.pillar2.rows) || [];
+    const p3 = (p4.pillar3 && p4.pillar3.rows) || [];
+    const ood1 = ((p4.pillar4 && p4.pillar4.ood1_tensile && p4.pillar4.ood1_tensile.summary) || []);
+    const ood2 = ((p4.pillar4 && p4.pillar4.ood2_high_temp && p4.pillar4.ood2_high_temp.rows) || []);
+    const ood3 = ((p4.pillar4 && p4.pillar4.ood3_defects && p4.pillar4.ood3_defects.rows) || []);
+    const ood4 = ((p4.pillar4 && p4.pillar4.ood4_umbrella && p4.pillar4.ood4_umbrella.summary) || []);
+
+    const byM = (arr, m) => arr.find(x => x.model === m) || {{}};
+    const models = [...new Set([...p2.map(r=>r.model), ...ood1.map(r=>r.model)])];
+    const rowsHtml = models.map(m => {{
+      const r2 = byM(p2, m), r3 = byM(p3, m), t1 = byM(ood1, m), t2 = byM(ood2, m), t3 = byM(ood3, m), t4 = byM(ood4, m);
+      return `<tr>
+        <td style="text-align:left;font-weight:700">${{m}}</td>
+        <td>${{fmt(r2.w1_c3_2d_A, 4)}}</td>
+        <td>${{fmt(r2.md_ang_c3_med_deg, 1)}}</td>
+        <td>${{fmt(r2.md_z_sic3_A, 3)}}</td>
+        <td>${{fmt(r3.f_rmse_vs_ea_eV_A, 3)}}</td>
+        <td>${{fmt(t1.peak_tensile_force_eV_A, 2)}}</td>
+        <td>${{t2.temps_K ? fmt((t2.lindemann_ratio||[])[3], 3) : "—"}}</td>
+        <td>${{fmt(t3.sic4_r_A, 3)}} / ${{fmt(t3.sic2_r_A, 3)}}</td>
+        <td>${{fmt(t4.barrier_eV, 3)}}</td>
+        <td>${{t2.all_intact == null ? "EA Ref" : (t2.all_intact ? "PASS" : "FAIL")}}</td>
+      </tr>`;
+    }}).join("");
+
+    document.getElementById("phase4-tables").innerHTML = `<table>
+      <thead><tr>
+        <th style="text-align:left">Candidate Model</th>
+        <th>MD Si-C3 W1 (A)</th>
+        <th>MD Angle (deg)</th>
+        <th>MD z_SiC3 (A)</th>
+        <th>EA F-RMSE (eV/A)</th>
+        <th>OOD1 Peak F (eV/A)</th>
+        <th>OOD2 3500K Lind.</th>
+        <th>OOD3 SiC4 / SiC2 (A)</th>
+        <th>OOD4 Umb. Barrier (eV)</th>
+        <th>3500K Stable?</th>
+      </tr></thead><tbody>${{rowsHtml}}</tbody></table>`;
+  }}
+
   buildTrackPills();
   renderAll();
+  renderPhase4();
 }})();
 </script>
 </body>

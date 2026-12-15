@@ -2,7 +2,11 @@
 
 **Uncovering quantitative interatomic interaction laws $U(r)$ and $F(r) = -dU/dr$ for $\text{Si–C}$, $\text{C–C}$, and $\text{Si–Si}$ directly from 50-frame atomic-resolution HAADF-STEM video of Si-doped graphene.**
 
-> **Session Resume / Status:** Check [`tasks.md`](tasks.md) for current phase status, empirical discoveries, scoreboard metrics, and exact next actions.
+> **Final Deliverables:**
+> - **Journal-Style Final Report:** [`docs/final_report.md`](docs/final_report.md)
+> - **Executable Walkthrough Notebook:** [`notebooks/graphene_force_field_discovery.ipynb`](notebooks/graphene_force_field_discovery.ipynb)
+> - **Interactive Phase 4+3 HTML Dashboard:** [`results/phase4/dashboard.html`](results/phase4/dashboard.html) (and Phase 3 archive [`results/phase3/dashboard.html`](results/phase3/dashboard.html))
+> - **Session Resume / Status:** Check [`tasks.md`](tasks.md) for complete phase history, empirical logs, and future-work roadmap.
 
 ---
 
@@ -71,26 +75,55 @@ Explore all 46 records (`v1`, `v2`, `v3`, `consensus`, `consensus_v3` across Dig
 
 ---
 
-## 4. Repository Layout
+## 4. Phase 4: Four-Pillar Independent Validation & OOD Generalization
+
+All top `v3`/`v2` 3D candidates (`consensus_v3`, `consensus_v2`, `track_B_v2`, `track_D_v3`, `track_G_v3`) and the 2D contrast baseline (`track_A_v3_2d`) were evaluated against held-out STEM frames `35..49` under forward 3D JAX Langevin MD, an analytical JAX `x64` implementation of **Erhart–Albe (2005) `SiC-II` Tersoff** ([`src/gffd/tersoff_ea.py`](src/gffd/tersoff_ea.py)), quantum DFT reference windows, and four **out-of-domain (OOD)** stress tests ([`results/phase4/validation_summary.json`](results/phase4/validation_summary.json)):
+
+| Model | Pillar 2 MD `Si-C3` 2D / `z` (Å) | Pillar 2 `W1` (`35..49`, Å) | Pillar 3 `F_RMSE` vs EA (eV/Å) | DFT Checks (`r0 / k / De`) | OOD 1 Peak Force (eV/Å) | OOD 2 Lindemann `3500 K` | OOD 3 `Si-C2` Edge (Å) | OOD 4 Umbrella Barrier / `z_eq` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Erhart–Albe (`Z=3` Ref)** | — | — | `0.000` | `Pass / Edge / Pass` | `6.878` | — | `1.760` | **`0.619 eV`** / `0.573 Å` |
+| **`consensus_v3` (3D)** | `1.507 / 0.715` | `0.1058` | `4.694` | **`Pass / Pass / Pass`** | `6.077` | **`0.0624`** (intact) | `1.698` | `1.325 eV` / `0.764 Å` |
+| **`track_D_v3` (Dipole 3D)** | **`1.514`** / `0.789` | **`0.0914`** | **`4.136`** | **`Pass / Pass / Pass`** | `6.030` | `0.0645` (intact) | **`1.740`** | `1.819 eV` / `0.859 Å` |
+| **`track_B_v2` (3D IBI)** | **`1.514`** / `0.801` | `0.0919` | `4.908` | **`Pass / Pass / Pass`** | **`6.136`** | `0.0711` (intact) | `1.846` | `1.752 eV` / `0.859 Å` |
+| **`track_G_v3` (Latent3D)** | `1.489 / 0.733` | `0.1169` | `5.298` | `Fail / Pass / Pass` | `6.037` | `0.0677` (intact) | `1.690` | `1.334 eV` / `0.764 Å` |
+| **`consensus_v2` (3D)** | `1.491 / 0.678` | `0.1193` | `5.966` | `Fail / Pass / Pass` | `6.037` | `0.0722` (intact) | `1.668` | **`0.949 eV`** / **`0.668 Å`** |
+| **`track_A_v3_2d` (2D)** | `1.466 / 0.454` | `0.1411` | `7.579` | **`Fail / Fail`** / Pass | `6.110` | `0.0951` (intact) | **`1.523`** *(collapses)* | **`0.047 eV`** *(flat)* / `0.286 Å` |
+
+**Core Insights:**
+1. **`Consensus v3`** (`r0 = 1.724 ± 0.048 Å`, `k = 21.66 ± 6.04 eV/Å²` [`347.0 N/m`], `De = 3.64 ± 0.43 eV`, `z = 0.677 Å`) satisfies all three DFT constraints simultaneously and cuts `F_RMSE` vs analytical Erhart–Albe by `21%` vs `v2` (`5.97 -> 4.69 eV/Å`).
+2. **`Track D v3` (`0.395 s`)** is the single-track Pareto winner (`F_RMSE = 4.136 eV/Å`, held-out `W1 = 0.0914 Å`), proving that temperature-free mechanical force balance beats brute-force neural force matching (`Track C`, `20.5 s`) under STEM localization noise.
+3. **2D Failure Proof:** Fitting in the projected 2D plane (`Track A v3`) fails DFT checks, contracts under-coordinated `Si-C2` edges (`1.523 Å`), and flattens out-of-plane umbrella bistability (`0.047 eV` vs `1.325 eV` for `Consensus v3`).
+
+---
+
+## 5. Lessons Learned & Future Work
+
+- **Structural inductive bias over black-box regression:** On sparse (`50`-frame), noisy (`0.04 Å` CRLB) STEM movies, analytical symmetry (`Track D`) and explicit latent geometry (`Track G`) strongly outperform generic GNN force matching (`Track C`).
+- **Pair-potential transferability gap (`Si-C3` vs `Si-C4`):** A single radial Morse law cannot simultaneously capture $sp^3$-like `Si-C3` buckling and planar 4-coordinated `Si-C4` bond contraction (`MD = 1.79 Å` vs STEM `1.646 Å`), nor soften angular barriers during planar umbrella transitions (`1.33 eV` vs EA `0.62 eV`). Upgrading `Track B`/`D`/`G` to fit learnable **many-body bond-order (Tersoff/ACE)** terms is the logical next frontier.
+- **Beam-driven non-equilibrium kinetics:** Incorporating explicit electron knock-on impulse distributions alongside thermal Langevin baths will replace effective $T_\text{eff}$ heuristics.
+
+---
+
+## 6. Repository Layout
 
 ```text
 graphene_force_field_disco/
-├── AGENTS.md                        # Always-on workspace rules & physics guardrails
-├── tasks.md                         # Persistent cross-session progress & metric log
-├── pyproject.toml                   # uv + JAX/Optax/Equinox/ASE environment
-├── project_info/                    # READ-ONLY original challenge files & raw .npy stacks
-├── .agents/skills/                  # Workspace-local domain & JAX skills
-├── docs/                            # Literature review & final report
-├── src/gffd/                        # Core library (JAX x64, preprocessing, motifs, tracks, validation)
-├── scripts/                         # Reproducible phase entrypoints
-├── notebooks/                       # Presentation notebooks
-├── results/                         # JSON/CSV metrics & figures
-└── tests/                           # pytest suite (physics, gradients, preprocessing, recovery)
+├── AGENTS.md                                       # Always-on workspace rules & physics guardrails
+├── tasks.md                                        # Persistent cross-session progress, logs & roadmap
+├── pyproject.toml                                  # uv + JAX/Optax/Equinox/ASE/nbconvert environment
+├── project_info/                                   # READ-ONLY original challenge files & raw .npy stacks
+├── .agents/skills/                                 # Workspace-local domain & JAX skills
+├── docs/                                           # Literature review & journal-style final_report.md
+├── notebooks/graphene_force_field_discovery.ipynb  # Executed end-to-end walkthrough notebook
+├── src/gffd/                                       # Core library (JAX x64, tersoff_ea, validation, tracks)
+├── scripts/                                        # Reproducible phase entrypoints (01..04)
+├── results/                                        # Phase 1..4 JSON/CSV metrics, PNGs & HTML dashboards
+└── tests/                                          # pytest suite across Phases 1..4
 ```
 
 ---
 
-## 5. Environment & Reproduction
+## 7. Environment & Reproduction
 
 ```bash
 # 1. Install dependencies (CPU JAX + dev tools)
@@ -99,16 +132,18 @@ uv sync --extra dev
 # Optional: RTX 4070m CUDA acceleration (when NVIDIA CUDA driver is active)
 # uv sync --extra dev --extra cuda
 
-# 2. Run automated test suite
+# 2. Run automated test suite & linter
+uv run ruff check src tests scripts
 uv run pytest -v
 
-# 3. Run Phase 1 audit, raw-STEM refinement, motif/trajectory extraction & Digital Twin generation
-uv run python scripts/01_phase1_audit_and_refine.py
+# 3. Run Phases 1–4 end-to-end
+MPLCONFIGDIR=/tmp/mpl uv run python scripts/01_phase1_audit_and_refine.py
+MPLCONFIGDIR=/tmp/mpl uv run python scripts/02_phase2_breadth_first.py
+MPLCONFIGDIR=/tmp/mpl uv run python scripts/03_phase3_refinement.py
+MPLCONFIGDIR=/tmp/mpl uv run python scripts/04_phase4_validation.py
 
-# 4. Run Phase 2 breadth-first benchmark across Tracks A-G (Digital Twin + Real STEM)
-uv run python scripts/02_phase2_breadth_first.py
-
-# 5. Run Phase 3 v1 vs v2 refinements, 3D consensus & generate interactive HTML dashboard
-uv run python scripts/03_phase3_refinement.py
-# Open results/phase3/dashboard.html in any browser (zero external CDN dependencies)
+# 4. Explore outputs
+# - Journal report:       docs/final_report.md
+# - Walkthrough notebook: notebooks/graphene_force_field_discovery.ipynb
+# - Interactive HTML:     results/phase4/dashboard.html (zero external CDN dependencies)
 ```

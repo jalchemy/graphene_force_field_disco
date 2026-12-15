@@ -3,9 +3,9 @@
 > **How to resume in a new session:** Read this file, `README.md`, and `git log -n 5 --oneline`. Never modify `project_info/`. Run everything via `uv run ...`.
 
 ## Current Status
-- **Active Phase:** Phase 4 — 4-Pillar Independent Validation & Forward Simulation
-- **Completed Phases:** Phase 0 (Repo bootstrap, `uv` + JAX environment, skills, literature review), Phase 1 (Raw-STEM audit, metric-tensor unwarping, drift registration, motif/trajectory extraction, JAX 3D Digital Twin), Phase 2 (Breadth-first implementation & benchmarking of Tracks A–G), Phase 3 (`v2` refinements across all 7 tracks A–G, Twin-calibrated 3D Consensus force field with $\pm 1\sigma$ UQ, self-contained interactive HTML dashboard)
-- **Next Action:** Run Phase 4's 4-pillar independent validation (`scripts/04_phase4_validation.py`): forward Langevin MD rollouts on the discovered `Consensus 3D` and top `v2` potentials vs held-out STEM frames (`35..49`), Erhart–Albe (2005) SiC/graphene Tersoff & ASE/MLIP/DFT literature cluster relaxation checks (Explicit 3D vs 2D foreshortening audit + OU/MSM barrier checks), and Pareto calibration; then summarize into Phase 5 (`docs/final_report.md`, presentation notebook, and updated interactive HTML dashboard).
+- **Active Phase:** **All Phases (0–5) Complete**
+- **Completed Phases:** Phase 0 (Repo bootstrap, `uv` + JAX environment, skills, literature review), Phase 1 (Raw-STEM audit, metric-tensor unwarping, drift registration, motif/trajectory extraction, JAX 3D Digital Twin), Phase 2 (Breadth-first implementation & benchmarking of Tracks A–G), Phase 3 (`v2` & `v3` refinements across all 7 tracks A–G, Twin-calibrated 3D Consensus `v3` with $\pm 1\sigma$ UQ, honest cumulative vs self runtime accounting, interactive dashboard), Phase 4 (4-pillar independent validation + Erhart–Albe 2005 Tersoff + DFT + 4 OOD generalization stress tests + updated HTML dashboard), Phase 5 (Journal-style final report `docs/final_report.md`, executed walkthrough notebook `notebooks/graphene_force_field_discovery.ipynb`, README & future-work roadmap).
+- **Next Action:** Project complete and verified (`uv run ruff check`, `uv run pytest -v`, and executed Jupyter walkthrough). Future extensions are documented in Section "Future Work & Lessons Learned" below.
 
 ---
 
@@ -45,17 +45,19 @@
 - [x] Build 100% self-contained, zero-CDN interactive HTML dashboard (`src/gffd/dashboard.py` -> `results/phase3/dashboard.html`, supporting `v1/v2/v3`, Consensus, and Cumulative vs Self timing mode) & 3 Phase 3 summary PNGs (`src/gffd/plotting_phase3.py`)
 - [x] Add Phase 3 `v2` & `v3` unit/physics tests (`tests/test_phase3_refinements.py`, `tests/test_phase3_v3.py`) and pass `uv run ruff check` + `uv run pytest -v` (`28/28` passed)
 
-### Phase 4 — 4-Pillar Independent Validation & Forward Simulation *(Updated with Phase 1–3 Learnings)*
-- [ ] **Pillar 1 (Digital Twin Stress & Ablation):** Evaluate `Consensus 3D` and top `v2` potentials across held-out `Si-C3` vs `Si-C4` sub-motifs, localization-noise sensitivity, and 3D-to-2D radial projection accuracy
-- [ ] **Pillar 2 (Forward JAX Langevin MD on Held-Out `35..49`):** Initialize JAX 3D MD simulations (`gffd/digital_twin.py` engine) from held-out STEM topology using `Consensus 3D` & `Track B v2` potentials; compare predicted 2D projected $g_{\text{Si-C}}(r)$, $g_{\text{C-C}}(r)$, $\text{C–Si–C}$ bond-angle distributions, and $\text{Si-C}_3$ buckling $z$ against frames `35..49` (leveraging Phase 1–3 finding that 3D→2D $z$-projection is essential to avoid artificial `0.12–0.18 Å` radial shift)
-- [ ] **Pillar 3 (Analytical / Quantum & Empirical Benchmarks):** Relax $\text{Si-C}_3$ and $\text{Si-C}_4$ graphene supercells in ASE using Erhart–Albe (2005) SiC Tersoff + published DFT references (`r0_3D = 1.72–1.80 Å`, `z = 0.50–0.65 Å`) and verify Track F `v2` bootstrapped MSM Kramers barriers against DFT migration/coordination barriers (plus local MLIP/xTB cross-check if available)
-- [ ] **Pillar 4 (Cross-Paradigm Triangulation Audit):** Quantify agreement between temperature-free mechanical tracks (`C_v2`, `D_v2`) and thermal/ML tracks (`B_v2`, `G_v2`, `A_v2`, `E_v2`, `F_v2`) and generate Pareto frontier & residual diagnostics
+### Phase 4 — 4-Pillar Independent Validation & OOD Generalization
+- [x] **Analytical Tersoff Benchmark (`src/gffd/tersoff_ea.py`):** Implement Erhart–Albe (2005) *PRB* 71, 035211 (`SiC-II`) bond-order potential in JAX `x64` (`r0_sic3 = 1.750 Å`, `z = 0.522 Å`, `k_eff = 22.55 eV/Å²`, `De = 3.81 eV`) with autograd verification
+- [x] **Pillar 1 (Digital Twin Sub-Motif & Projection Ablation):** Quantify 2D projection bias vs true 3D force RMSE across `v1..v3` & `Consensus` (`consensus_v3` `0.726 eV/Å`, `track_D_v3` `0.727 eV/Å` vs `track_A_v3` `1.490 eV/Å`)
+- [x] **Pillar 2 (Forward JAX Langevin MD vs Held-Out STEM `35..49`):** Validate 3D forward MD (`consensus_v3`, `consensus_v2`, `track_B_v2`, `track_D_v3`, `track_G_v3`, `track_A_v3_2d`) on projected `Si-C3`/`Si-C4` bond & `C–Si–C` angle distributions
+- [x] **Pillar 3 (Tersoff & Quantum DFT Brackets + Track F MSM):** Verify `consensus_v3`, `track_D_v3`, and `track_B_v2` satisfy all 3 DFT brackets (`r0 in [1.72, 1.80] Å`, `k in [10, 22] eV/Å²`, `De in [3.0, 4.2] eV`) + Track F `v3` bootstrapped MSM motif free energies
+- [x] **Pillar 4 (4 Out-of-Domain Generalization Stress Tests):** Evaluate OOD 1 (Uniaxial Tensile `0–24%`), OOD 2 (Thermal Shock `300–3500 K` Lindemann), OOD 3 (Unseen Defects `Si-C4 / Si-C2 / Si-Si`), and OOD 4 (`Si-C3` Pyramidal Umbrella Inversion Double-Well along `z_rel`)
+- [x] Generate Phase 4 figures (`results/phase4/figures/01..04*.png`), integrated HTML dashboard (`results/phase4/dashboard.html`), and unit/physics tests (`tests/test_phase4_validation.py`)
 
-### Phase 5 — Final Report, Publication Figures, Updated Dashboard & Solution Notebook *(Updated)*
-- [ ] Write `docs/final_report.md` and update `README.md` with final validated parameters (units in Å, eV, eV/Å, nN, eV/Å², N/m; explicit 2D vs 3D reporting)
-- [ ] Integrate Phase 4 forward-MD & DFT/Tersoff benchmark overlays into the interactive HTML dashboard (`results/phase3/dashboard.html` -> `results/final/dashboard.html`)
-- [ ] Create clean, self-contained walkthrough notebook in `notebooks/`
-- [ ] Pass full `uv run ruff check` and `uv run pytest -v` and commit final release
+### Phase 5 — Final Report, Publication Figures, Executed Notebook & Future Roadmap
+- [x] Write journal-style final report (`docs/final_report.md`) with Mermaid architecture/physics diagrams, embedded Phase 1/3/4 figures, complete mechanistic + Pareto + OOD synthesis, and verified references
+- [x] Create & execute accompanying walkthrough Jupyter notebook (`notebooks/graphene_force_field_discovery.ipynb`) end-to-end via `nbconvert --execute`
+- [x] Update `README.md` and `tasks.md` with Phase 4–5 results and **Lessons Learned & Future Work** roadmap
+- [x] Pass full `uv run ruff check src tests scripts` and `uv run pytest -v` before committing Phases 4 & 5
 
 ---
 
@@ -138,3 +140,20 @@
 | `real_stem` | **Cons-3D** | `consensus_v3` | **3D** | **`1.7235`** | `21.66` | `3.635` | `0.677` | `0.1068` | — | — | — | **`38.62`** | `0.01` |
 
 *(Full 46-row `v1` + `v2` + `v3` + Consensus comparison lives in [`results/phase3/comparison_v1_v2_v3.csv`](results/phase3/comparison_v1_v2_v3.csv) and [`results/phase3/dashboard.html`](results/phase3/dashboard.html).)*
+
+### Phase 4 & 5 — 4-Pillar Validation, OOD Stress Tests & Lessons Learned (`results/phase4/`)
+- **Pillar 2 Forward 3D MD vs Held-Out STEM (`35..49`, `Si-C3 med = 1.598 Å`):** `track_D_v3` (`1.514 Å`, `W1 = 0.0914 Å`), `track_B_v2` (`1.514 Å`, `W1 = 0.0919 Å`), and `consensus_v3` (`1.507 Å`, `z = 0.715 Å`, `W1 = 0.1058 Å`) cleanly outperform 2D `track_A_v3_2d` (`1.466 Å`, `z = 0.454 Å`, `W1 = 0.1411 Å`).
+- **Pillar 3 Analytical Erhart–Albe (`SiC-II` `Z=3`: `r0 = 1.750 Å, z = 0.522 Å, k_eff = 22.55 eV/Å², De = 3.81 eV`) & DFT Brackets:** `consensus_v3` (`F_RMSE = 4.694 eV/Å`), `track_D_v3` (`4.136 eV/Å`), and `track_B_v2` (`4.908 eV/Å`) pass all three DFT windows (`r0 / k / De`), whereas `track_A_v3_2d` fails `r0` (`1.589 Å`) and `k` (`5.60 eV/Å²`, `F_RMSE = 7.579 eV/Å`).
+- **Pillar 4 OOD Generalization Suite (`results/phase4/ood_generalization.csv`):**
+  - *OOD 1 Tensile (`0–24%`):* `erhart_albe = 6.88 eV/Å`, `consensus_v3 = 6.08 eV/Å`, `track_B_v2 = 6.14 eV/Å`, `track_D_v3 = 6.03 eV/Å`.
+  - *OOD 2 Thermal Shock (`300–3500 K`):* All 6 remain intact (`< 0.15`); `consensus_v3` shows tightest bond cohesion (`Lindemann = 0.018 -> 0.062`) vs `track_A_v3_2d` (`0.030 -> 0.095`).
+  - *OOD 3 Unseen Defects:* `Si-C4` relaxes planar (`z = 0.000 Å`, `1.81–1.84 Å`); under-coordinated `Si-C2` collapses to `1.523 Å` under `track_A_v3_2d` while `track_D_v3` (`1.740 Å`) & `consensus_v3` (`1.698 Å`) remain physical.
+  - *OOD 4 Umbrella Inversion (`z_rel` symmetric to `0.00e+00 eV`):* `erhart_albe = 0.619 eV @ 0.573 Å`, `consensus_v2 = 0.949 eV @ 0.668 Å`, `consensus_v3 = 1.325 eV @ 0.764 Å`, vs `track_A_v3_2d = 0.047 eV @ 0.286 Å` (barrierless collapse).
+
+---
+
+## Future Work & Lessons Learned
+1. **Coordination-Dependent Many-Body Potentials (Beyond Radial Morse):** Pillar 2 (`Si-C4 MD = 1.79 Å` vs STEM `1.646 Å`) and OOD 4 (`Consensus v3 = 1.33 eV` vs Erhart–Albe `0.62 eV`) highlight the core limit of a single shared radial pair potential across $sp^2$, $sp^3$-like `Si-C3`, and $sp^2d$ `Si-C4`. Extending `Track D` & `Track G` to optimize explicit analytical Tersoff or equivariant ACE bond-order parameters is the highest-impact next step.
+2. **Beam-Induced Impulsive Excitation vs Thermal $T_\text{eff}$:** Replacing uniform thermal Langevin thermostats in `Track B` / forward MD with Poisson-timed knock-on impulse kicks (parameterized by $T_{\max}^{\text{C}} \approx 19.9\,\text{eV}$, $T_{\max}^{\text{Si}} \approx 8.5\,\text{eV}$ at `100 kV`) will better match heavy-tail STEM excursions.
+3. **3D Tilt / EELS Constraints:** Even a sparse two-angle STEM tilt pair or core-loss EELS hybridization fraction would directly break remaining `z_Si` vs `De` degeneracy.
+4. **GPU Hardware Support:** Installing CUDA-enabled `jaxlib` (`uv sync --extra dev --extra cuda` with active NVIDIA driver) will unlock `RTX 4070m` speedups on larger multi-thousand-atom supercells and neural equivariant potentials.
