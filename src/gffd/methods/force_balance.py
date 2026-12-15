@@ -302,3 +302,258 @@ def run_track_c(
             "ybg_f_sic_eV_A": ybg_curve,
         },
     )
+
+
+_HOST_CCSI_JIT_CACHE: dict[tuple[int, int, float, float], Any] = {}
+
+
+def _get_host_ccsi_force_jit(n_pad: int, k_pad: int, cc_params: DigitalTwinParams):
+    key = (n_pad, k_pad, cc_params.cc_de, cc_params.cc_lambda)
+    if key in _HOST_CCSI_JIT_CACHE:
+        return _HOST_CCSI_JIT_CACHE[key]
+
+    @jax.jit
+    def grad_fn(xyz: jax.Array, sp: jax.Array, nbr_idx: jax.Array, nbr_mask: jax.Array) -> jax.Array:
+        is_c = sp == 0
+        is_cc = is_c[:, None] & is_c[nbr_idx] & nbr_mask
+        is_cs = is_c[:, None] & (sp[nbr_idx] == 1) & nbr_mask
+
+        def e_host_and_ccsi(pos_xyz: jax.Array) -> jax.Array:
+            diff = pos_xyz[:, None, :] - pos_xyz[nbr_idx]
+            r2 = jnp.sum(diff ** 2, axis=-1)
+            r = jnp.sqrt(jnp.where(nbr_mask, r2, 1.0))
+
+            u_cc = jnp.clip((r - cc_params.cc_r_on) / (cc_params.cc_r_off - cc_params.cc_r_on), 0.0, 1.0)
+            fc_cc = jnp.where(is_cc, 0.5 * (1.0 + jnp.cos(jnp.pi * u_cc)), 0.0)
+            e_morse = (
+                cc_params.cc_de * (1.0 - jnp.exp(-cc_params.cc_alpha * (r - cc_params.cc_r0))) ** 2
+                - cc_params.cc_de
+            )
+            e_pair = 0.5 * jnp.sum(fc_cc * e_morse)
+
+            # Include 3D C-C-Si angular legs (cutoff flat = 1 inside r <= sic_r_on = 2.10 A -> pure angular!)
+            u_sic = jnp.clip((r - cc_params.sic_r_on) / (cc_params.sic_r_off - cc_params.sic_r_on), 0.0, 1.0)
+            fc_sic = jnp.where(is_cs, 0.5 * (1.0 + jnp.cos(jnp.pi * u_sic)), 0.0)
+            fc_any = fc_cc + fc_sic
+
+            u_vec = jnp.where(nbr_mask[:, :, None], diff / jnp.maximum(r[:, :, None], 1e-12), 0.0)
+            cos_ijk = jnp.einsum("ijd,ikd->ijk", u_vec, u_vec)
+            mask_jk = (
+                is_c[:, None, None]
+                & (is_cc | is_cs)[:, :, None]
+                & (is_cc | is_cs)[:, None, :]
+                & (~jnp.eye(k_pad, dtype=bool)[None, :, :])
+            )
+            e_3b = 0.5 * jnp.sum(
+                jnp.where(
+                    mask_jk,
+                    cc_params.cc_lambda * fc_any[:, :, None] * fc_any[:, None, :] * (cos_ijk - cc_params.cc_cos0) ** 2,
+                    0.0,
+                )
+            )
+            return e_pair + e_3b
+
+        return -jax.grad(e_host_and_ccsi)(xyz)[:, :2]
+
+    _HOST_CCSI_JIT_CACHE[key] = grad_fn
+    return grad_fn
+
+
+def _host_and_ccsi_forces_jax(
+    pos_3d: np.ndarray,
+    species: np.ndarray,
+    cc_params: DigitalTwinParams | None = None,
+) -> np.ndarray:
+    """Compute host C-C pair+3body AND 3D C-C-Si 3body angular forces on every C atom."""
+    init_jax()
+    if cc_params is None:
+        cc_params = DigitalTwinParams()
+    n = len(pos_3d)
+    pos3 = (
+        np.asarray(pos_3d, dtype=np.float64)
+        if pos_3d.shape[1] == 3
+        else np.column_stack([pos_3d, np.zeros(n, dtype=np.float64)])
+    )
+    nbr_idx_np, nbr_mask_np = build_candidate_neighbors(pos3, r_skin=2.65)
+
+    n_pad = 128 if n <= 128 else ((n + 255) // 256) * 256
+    k_cur = nbr_idx_np.shape[1]
+    k_pad = max(8, k_cur)
+
+    xyz_pad = np.zeros((n_pad, 3), dtype=np.float64)
+    xyz_pad[:n] = pos3
+    sp_pad = np.zeros(n_pad, dtype=np.int32)
+    sp_pad[:n] = species
+    ni_pad = np.zeros((n_pad, k_pad), dtype=np.int32)
+    ni_pad[:n, :k_cur] = nbr_idx_np
+    nm_pad = np.zeros((n_pad, k_pad), dtype=bool)
+    nm_pad[:n, :k_cur] = nbr_mask_np
+
+    grad_fn = _get_host_ccsi_force_jit(n_pad, k_pad, cc_params)
+    forces = grad_fn(
+        jnp.asarray(xyz_pad), jnp.asarray(sp_pad), jnp.asarray(ni_pad), jnp.asarray(nm_pad)
+    )
+    return np.asarray(forces, dtype=np.float64)[:n].copy()
+
+
+def extract_dynamometer_samples_v2(
+    frames: dict[int, dict[str, np.ndarray]],
+    cc_params: DigitalTwinParams | None = None,
+    z_buckling_A: float = 0.0,
+    interior_only: bool = True,
+) -> dict[str, np.ndarray]:
+    """Extract Track C v2 samples including 3D C-C-Si angular forces & interior motif filter."""
+    if cc_params is None:
+        cc_params = DigitalTwinParams()
+    r_obs, f_obs, f_perp, si_motifs, frame_ids = [], [], [], [], []
+    allowed_si = (10, 11) if interior_only else (10, 11, 12, 13)
+
+    for fidx in sorted(frames.keys()):
+        rec = frames[fidx]
+        pos, sp, mids, si_ok = rec["pos_A"], rec["species"], rec["motif_id"], rec["si_quality_ok"]
+        z_col = np.where((sp == 1) & (mids == 10), float(z_buckling_A), 0.0)
+        pos3 = np.column_stack([pos, z_col])
+        f_host = _host_and_ccsi_forces_jax(pos3, sp, cc_params=cc_params)
+        tree = cKDTree(pos)
+        for ci in np.where(sp == 0)[0]:
+            nbrs = tree.query_ball_point(pos[ci], r=2.15)
+            c_nbrs = [j for j in nbrs if j != ci and sp[j] == 0 and 1.05 <= np.linalg.norm(pos[j] - pos[ci]) <= 1.80]
+            si_nbrs = [
+                j
+                for j in nbrs
+                if sp[j] == 1
+                and si_ok[j]
+                and int(mids[j]) in allowed_si
+                and 1.15 <= np.linalg.norm(pos[j] - pos[ci]) <= 2.15
+            ]
+            if len(c_nbrs) != 2 or len(si_nbrs) != 1:
+                continue
+            si = si_nbrs[0]
+            vec_si = pos[ci] - pos[si]
+            dist = float(np.linalg.norm(vec_si))
+            u_hat = vec_si / dist
+            u_perp = np.array([-u_hat[1], u_hat[0]])
+            r_obs.append(dist)
+            f_obs.append(float(-np.dot(f_host[ci], u_hat)))
+            f_perp.append(float(np.dot(f_host[ci], u_perp)))
+            si_motifs.append(int(mids[si]))
+            frame_ids.append(int(fidx))
+
+    return {
+        "r_A": np.asarray(r_obs, dtype=np.float64),
+        "f_eV_A": np.asarray(f_obs, dtype=np.float64),
+        "f_perp_eV_A": np.asarray(f_perp, dtype=np.float64),
+        "si_motif": np.asarray(si_motifs, dtype=np.int32),
+        "frame_id": np.asarray(frame_ids, dtype=np.int32),
+    }
+
+
+def run_track_c_v2(
+    train_frames: dict[int, dict[str, np.ndarray]],
+    dataset_name: str,
+    z_buckling_A: float = 0.60,
+    n_bootstrap: int = 30,
+    seed: int = 42,
+) -> TrackResult:
+    """Run Track C v2: C-C-Si angular-corrected interior dynamometer with 3D deprojection & binned fit."""
+    r = DEFAULT_R_GRID
+    cc_ref = DigitalTwinParams()
+    samples = extract_dynamometer_samples_v2(
+        train_frames, cc_params=cc_ref, z_buckling_A=z_buckling_A, interior_only=True
+    )
+    if len(samples["r_A"]) < 30:
+        samples = extract_dynamometer_samples_v2(
+            train_frames, cc_params=cc_ref, z_buckling_A=z_buckling_A, interior_only=False
+        )
+
+    r_2d = samples["r_A"]
+    f_2d = samples["f_eV_A"]
+    motifs_s = samples["si_motif"]
+    fids_s = samples["frame_id"]
+
+    clean = np.abs(f_2d) < 35.0
+    r_c2 = r_2d[clean]
+    f_c2 = f_2d[clean]
+    m_c = motifs_s[clean]
+    fids_c = fids_s[clean]
+
+    # Geometric 3D deprojection for Si-C3 (z = z_buckling_A); Si-C4 remains planar (z = 0)
+    r_3d = np.where(m_c == 10, np.sqrt(r_c2 ** 2 + z_buckling_A ** 2), r_c2)
+    cos_phi = np.where(m_c == 10, r_c2 / np.maximum(r_3d, 1e-6), 1.0)
+    f_3d = f_c2 / np.maximum(cos_phi, 0.5)
+
+    def _fit_binned_morse(r_arr: np.ndarray, f_arr: np.ndarray) -> tuple[float, float, float, float, list[float], list[float], list[float]]:
+        edges = np.linspace(1.38, 2.08, 15)
+        br, bf, bw, bsem = [], [], [], []
+        for lo, hi in itertools.pairwise(edges):
+            m = (r_arr >= lo) & (r_arr < hi)
+            if np.sum(m) >= 6:
+                br.append(float(np.median(r_arr[m])))
+                bf.append(float(np.median(f_arr[m])))
+                sem = float(np.std(f_arr[m]) / np.sqrt(np.sum(m)))
+                bsem.append(sem)
+                bw.append(1.0 / (sem ** 2 + 0.25))
+        if len(br) >= 5:
+            r0_m, de_m, al_m, k_m = fit_morse_to_f(
+                np.asarray(br),
+                np.asarray(bf),
+                weights=np.asarray(bw),
+                r0_bounds=(1.50, 1.92),
+                de_bounds=(1.2, 6.5),
+                alpha_bounds=(0.9, 2.5),
+            )
+        else:
+            r0_m, de_m, al_m, k_m = fit_morse_to_f(
+                r_arr, f_arr, r0_bounds=(1.50, 1.92), de_bounds=(1.2, 6.5), alpha_bounds=(0.9, 2.5)
+            )
+        return r0_m, de_m, al_m, k_m, br, bf, bsem
+
+    r0_sic, de_sic, alpha_sic, k_sic, br, bf, bsem = _fit_binned_morse(r_3d, f_3d)
+
+    rng = np.random.default_rng(seed)
+    u_frames = np.unique(fids_c)
+    boot_r0, boot_k, boot_de = [], [], []
+    if len(u_frames) >= 5:
+        for _ in range(n_bootstrap):
+            chosen = rng.choice(u_frames, size=len(u_frames), replace=True)
+            idx_b = np.concatenate([np.where(fids_c == fid)[0] for fid in chosen])
+            if len(idx_b) < 20:
+                continue
+            r0_b, de_b, _, k_b, *_ = _fit_binned_morse(r_3d[idx_b], f_3d[idx_b])
+            boot_r0.append(r0_b)
+            boot_k.append(k_b)
+            boot_de.append(de_b)
+
+    return TrackResult(
+        track_id="track_C",
+        name="3-Body Deprojected Dynamometer (v2)",
+        dataset=dataset_name,
+        is_3d_deprojected=True,
+        temperature_free=True,
+        variant="v2",
+        r_grid_A=r,
+        u_sic_eV=morse_u(r, r0_sic, de_sic, alpha_sic),
+        f_sic_eV_A=morse_f(r, r0_sic, de_sic, alpha_sic),
+        u_cc_eV=morse_u(r, cc_ref.cc_r0, cc_ref.cc_de, cc_ref.cc_alpha),
+        f_cc_eV_A=morse_f(r, cc_ref.cc_r0, cc_ref.cc_de, cc_ref.cc_alpha),
+        r0_sic_A=r0_sic,
+        k_sic_eV_A2=k_sic,
+        de_sic_eV=de_sic,
+        fmax_sic_eV_A=float(0.5 * de_sic * alpha_sic),
+        r0_cc_A=cc_ref.cc_r0,
+        k_cc_eV_A2=float(2.0 * cc_ref.cc_de * cc_ref.cc_alpha ** 2),
+        de_cc_eV=cc_ref.cc_de,
+        kbt_eff_eV=None,
+        buckling_z_A=z_buckling_A,
+        r0_sic_err_A=float(np.std(boot_r0)) if boot_r0 else None,
+        k_sic_err_eV_A2=float(np.std(boot_k)) if boot_k else None,
+        de_sic_err_eV=float(np.std(boot_de)) if boot_de else None,
+        extras={
+            "n_dynamometer_sites": int(np.sum(clean)),
+            "f_perp_median_eV_A": float(np.median(samples["f_perp_eV_A"][clean])) if np.any(clean) else float("nan"),
+            "binned_r_3d_A": br,
+            "binned_f_3d_eV_A": bf,
+            "binned_f_sem_eV_A": bsem,
+            "refinement_notes": "Added C-C-Si 3-body angular balance, interior motif filtering, 3D deprojection, and inverse-variance binned fit.",
+        },
+    )

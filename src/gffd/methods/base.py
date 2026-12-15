@@ -13,7 +13,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
-from scipy.stats import wasserstein_distance
+from scipy.stats import ks_2samp, wasserstein_distance
 
 from gffd.compute import GRAPHENE_CC_A, init_jax
 from gffd.digital_twin import DigitalTwinParams, compute_3d_energy
@@ -55,6 +55,8 @@ class TrackResult:
     twin_r0_err_A: float | None = None
     twin_k_rel_err: float | None = None
     twin_force_rmse_eV_A: float | None = None
+    runtime_s: float = 0.0
+    variant: str = "v1"
     extras: dict[str, Any] = field(default_factory=dict)
 
     def to_summary_dict(self) -> dict[str, Any]:
@@ -286,34 +288,55 @@ def score_against_heldout(
     kbt_eval_eV: float,
     sigma_loc_A: float = 0.038,
 ) -> tuple[float, float]:
-    """Evaluate 1st-shell Wasserstein-1 distance between Boltzmann-predicted p(r) and held-out data."""
+    """Evaluate 1st-shell Wasserstein-1, KS, and NLL between Boltzmann p(r) and held-out data.
+
+    For 3D-deprojected models with buckling height z_Si > 0, projects U_3D(sqrt(r_2D^2 + z^2))
+    into the 2D STEM plane so held-out comparisons are apples-to-apples.
+    """
     val_d = extract_first_shell_distances(val_frames)
     r = result.r_grid_A
     dr = float(r[1] - r[0])
     sig_bond_px = np.sqrt(2.0) * sigma_loc_A / dr
 
-    def _pred_w1(u_curve: np.ndarray, obs: np.ndarray, r_lo: float, r_hi: float) -> float:
+    def _eval_dist_metrics(u_curve: np.ndarray, obs: np.ndarray, r_lo: float, r_hi: float) -> tuple[float, float, float]:
         if len(obs) == 0:
-            return float("nan")
+            return float("nan"), float("nan"), float("nan")
         mask = (r >= r_lo) & (r <= r_hi)
         rm = r[mask]
         um = u_curve[mask] - np.min(u_curve[mask])
         p_phys = rm * np.exp(-np.clip(um / max(kbt_eval_eV, 1e-3), 0.0, 50.0))
         p_obs = gaussian_filter1d(p_phys, sigma=sig_bond_px, mode="constant")
         if np.sum(p_obs) <= 1e-12:
-            return float("nan")
+            return float("nan"), float("nan"), float("nan")
         p_obs /= np.sum(p_obs)
         obs_clip = obs[(obs >= r_lo) & (obs <= r_hi)]
         if len(obs_clip) == 0:
-            return float("nan")
-        # Compare empirical samples against deterministic quantile samples from p_obs
+            return float("nan"), float("nan"), float("nan")
         cdf = np.cumsum(p_obs)
         u_q = (np.arange(1000) + 0.5) / 1000.0
         model_samples = np.interp(u_q, cdf, rm)
-        return float(wasserstein_distance(obs_clip, model_samples))
+        w1 = float(wasserstein_distance(obs_clip, model_samples))
+        ks_stat = float(ks_2samp(obs_clip, model_samples).statistic)
+        # Continuous density per Angstrom: p_obs / dr
+        pdf_obs = np.maximum(p_obs / dr, 1e-12)
+        p_at_samples = np.interp(obs_clip, rm, pdf_obs)
+        nll = float(-np.mean(np.log(p_at_samples)))
+        return w1, ks_stat, nll
 
-    w1_sic = _pred_w1(result.u_sic_eV, val_d["sic"], 1.15, 2.10)
-    w1_cc = _pred_w1(result.u_cc_eV, val_d["cc"], 1.12, 1.72)
+    w1_unproj, ks_unproj, nll_unproj = _eval_dist_metrics(result.u_sic_eV, val_d["sic"], 1.15, 2.10)
+    result.extras["heldout_w1_unprojected_A"] = w1_unproj
+
+    if result.is_3d_deprojected and result.buckling_z_A is not None and result.buckling_z_A > 0.05:
+        z_b = float(result.buckling_z_A)
+        u_proj = np.interp(np.sqrt(r ** 2 + z_b ** 2), r, result.u_sic_eV)
+        w1_sic, ks_sic, nll_sic = _eval_dist_metrics(u_proj, val_d["sic"], 1.15, 2.10)
+    else:
+        w1_sic, ks_sic, nll_sic = w1_unproj, ks_unproj, nll_unproj
+
+    w1_cc, ks_cc, _ = _eval_dist_metrics(result.u_cc_eV, val_d["cc"], 1.12, 1.72)
+    result.extras["heldout_ks_sic"] = ks_sic
+    result.extras["heldout_nll_sic"] = nll_sic
+    result.extras["heldout_ks_cc"] = ks_cc
     return w1_sic, w1_cc
 
 
@@ -415,3 +438,64 @@ def compute_graphene_network_stiffness_factor() -> float:
     k_cc_bare = 2.0 * params.cc_de * (params.cc_alpha ** 2)
     _NET_STIFFNESS_CACHE = float(k_cc_eff / k_cc_bare)
     return _NET_STIFFNESS_CACHE
+
+
+_SIC3_NET_STIFFNESS_CACHE: float | None = None
+
+
+def compute_sic3_network_stiffness_factor() -> float:
+    """Compute harmonic ratio c_net,SiC = k_SiC,eff / k_SiC,bare for a buckled 3D Si-C3 site."""
+    global _SIC3_NET_STIFFNESS_CACHE
+    if _SIC3_NET_STIFFNESS_CACHE is not None:
+        return _SIC3_NET_STIFFNESS_CACHE
+
+    init_jax()
+    a = GRAPHENE_CC_A
+    a1 = np.array([np.sqrt(3.0) * a, 0.0, 0.0])
+    a2 = np.array([0.5 * np.sqrt(3.0) * a, 1.5 * a, 0.0])
+    pts = [ix * a1 + iy * a2 + np.array([0.0, b, 0.0]) for ix in range(5) for iy in range(5) for b in (0.0, a)]
+    pos = np.array(pts, dtype=np.float64)
+    pos -= pos.mean(axis=0)
+    r_from_center = np.linalg.norm(pos[:, :2], axis=1)
+    c_center = int(np.argmin(r_from_center))
+
+    sp = np.zeros(len(pos), dtype=np.int32)
+    sp[c_center] = 1
+    pos[c_center, 2] = 0.55
+
+    is_pin = r_from_center > 4.2
+    pos_j = jnp.asarray(pos, dtype=jnp.float64)
+    sp_j = jnp.asarray(sp, dtype=jnp.int32)
+    pin_w = jnp.asarray(is_pin[:, None], dtype=jnp.float64)
+    params = DigitalTwinParams()
+
+    def energy_3d_pinned(xyz_flat: jax.Array) -> jax.Array:
+        xyz = xyz_flat.reshape(-1, 3)
+        e_phys = compute_3d_energy(xyz, sp_j, params)
+        e_pin = 0.5 * 50.0 * jnp.sum(pin_w[:, 0] * jnp.sum((xyz - pos_j) ** 2, axis=1))
+        return e_phys + e_pin
+
+    grad_fn = jax.jit(jax.grad(energy_3d_pinned))
+    xyz_rel, _ = jax.lax.scan(
+        lambda x, _: (x + jnp.clip(-0.008 * grad_fn(x), -0.04, 0.04), None),
+        pos_j.ravel(),
+        None,
+        length=250,
+    )
+    hess = np.asarray(jax.hessian(energy_3d_pinned)(xyz_rel))
+    cov = np.linalg.pinv(hess, rcond=1e-10)
+    pos_rel = np.asarray(xyz_rel).reshape(-1, 3)
+
+    dists = np.linalg.norm(pos_rel - pos_rel[c_center], axis=1)
+    nbr = int(np.where((dists > 0.5) & (dists < 2.2))[0][0])
+    u3 = pos_rel[nbr] - pos_rel[c_center]
+    u3 /= np.linalg.norm(u3)
+    b_vec = np.zeros(len(xyz_rel), dtype=np.float64)
+    b_vec[3 * nbr : 3 * nbr + 3] = u3
+    b_vec[3 * c_center : 3 * c_center + 3] = -u3
+
+    var_per_kbt = float(b_vec @ cov @ b_vec)
+    k_sic_eff = 1.0 / max(var_per_kbt, 1e-8)
+    k_sic_bare = 2.0 * params.sic_de * (params.sic_alpha ** 2)
+    _SIC3_NET_STIFFNESS_CACHE = float(k_sic_eff / k_sic_bare)
+    return _SIC3_NET_STIFFNESS_CACHE

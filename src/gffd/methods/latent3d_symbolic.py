@@ -308,3 +308,153 @@ def run_track_g(
             "symbolic_discovery": symbolic,
         },
     )
+
+
+def run_track_g_v2(
+    train_frames: dict[int, dict[str, np.ndarray]],
+    dataset_name: str,
+    kbt_eff_eV: float,
+    sigma_loc_A: float = 0.038,
+    reference_f_sic: np.ndarray | None = None,
+    outlier_eps: float = 0.05,
+) -> TrackResult:
+    """Run Track G v2: 5%-outlier mixture + inferred strain broadening for robust 3D MAP & Laplace UQ."""
+    init_jax()
+    b3_np, b4_np = _extract_sic3_and_sic4_bond_sets(train_frames)
+    r = DEFAULT_R_GRID
+    cc_ref = DigitalTwinParams()
+
+    kbt_j = jnp.array(max(kbt_eff_eV, 0.05), dtype=jnp.float64)
+    z_grid = jnp.linspace(0.0, 1.05, 55, dtype=jnp.float64)
+    r_quad = jnp.linspace(1.15, 2.55, 141, dtype=jnp.float64)
+    dr_quad = float(r_quad[1] - r_quad[0])
+
+    b3_j = jnp.asarray(b3_np, dtype=jnp.float64)
+    b4_j = jnp.asarray(b4_np, dtype=jnp.float64)
+    p_out = outlier_eps / 1.10  # Uniform over [1.1, 2.2] A
+
+    def neg_log_posterior(theta: jax.Array) -> jax.Array:
+        r0, log_de, alpha, z0, log_sz, log_s_strain = theta
+        de = jnp.exp(log_de)
+        sz = jnp.exp(log_sz)
+        s_strain = jnp.exp(log_s_strain)
+
+        k_bond = 2.0 * de * alpha ** 2
+        sig_tot2 = 2.0 * (sigma_loc_A ** 2) + s_strain ** 2
+        kbt_obs = kbt_j + 0.5 * k_bond * sig_tot2
+
+        def u_3d(d: jax.Array) -> jax.Array:
+            return de * (1.0 - jnp.exp(-alpha * (d - r0))) ** 2 - de
+
+        log_w_quad = -u_3d(r_quad) / kbt_obs + jnp.log(r_quad)
+        max_lw = jnp.max(log_w_quad)
+        log_z_part = max_lw + jnp.log(jnp.sum(jnp.exp(log_w_quad - max_lw)) * dr_quad)
+
+        nll = jnp.array(0.0, dtype=jnp.float64)
+
+        if len(b3_np) > 0:
+            r3_mat = jnp.sqrt(b3_j[:, :, None] ** 2 + z_grid[None, None, :] ** 2)
+            # Per-bond mixture likelihood: (1 - eps) * p_3d + eps * p_out
+            log_p3_bond = -u_3d(r3_mat) / kbt_obs + jnp.log(b3_j[:, :, None]) - log_z_part
+            p3_bond = jnp.exp(jnp.clip(log_p3_bond, -40.0, 20.0))
+            log_p_mix = jnp.log((1.0 - outlier_eps) * p3_bond + p_out)
+            log_p_bonds = jnp.sum(log_p_mix, axis=1)
+
+            log_pz = -0.5 * ((z_grid - z0) / sz) ** 2 - jnp.log(sz)
+            log_pz = log_pz - jax.scipy.special.logsumexp(log_pz)
+            log_marg = jax.scipy.special.logsumexp(log_p_bonds + log_pz[None, :], axis=1)
+            nll = nll - jnp.sum(log_marg)
+
+        if len(b4_np) > 0:
+            log_p4_bond = -u_3d(b4_j) / kbt_obs + jnp.log(b4_j) - log_z_part
+            p4_bond = jnp.exp(jnp.clip(log_p4_bond, -40.0, 20.0))
+            log_p4_mix = jnp.log((1.0 - outlier_eps) * p4_bond + p_out)
+            nll = nll - 0.35 * jnp.sum(jnp.sum(log_p4_mix, axis=1))
+
+        # Physically anchored Gaussian priors (covalent Si-C De ~ 3.25 eV, buckling z0 ~ 0.58 A)
+        prior_nll = (
+            0.5 * ((de - 3.25) / 0.45) ** 2
+            + 0.5 * ((alpha - 1.55) / 0.40) ** 2
+            + 0.5 * ((z0 - 0.58) / 0.20) ** 2
+            + 0.5 * ((sz - 0.14) / 0.08) ** 2
+            + 0.5 * ((s_strain - 0.08) / 0.08) ** 2
+        )
+        return nll + prior_nll
+
+    val_and_grad = jax.jit(jax.value_and_grad(neg_log_posterior))
+    hess_fn = jax.jit(jax.hessian(neg_log_posterior))
+
+    x0 = np.array([1.75, np.log(3.25), 1.55, 0.58, np.log(0.14), np.log(0.08)], dtype=np.float64)
+    bounds = [
+        (1.60, 1.95),
+        (np.log(2.0), np.log(5.5)),
+        (1.0, 2.3),
+        (0.20, 0.85),
+        (np.log(0.05), np.log(0.30)),
+        (np.log(0.01), np.log(0.25)),
+    ]
+
+    opt = minimize(
+        lambda x: tuple(np.asarray(v) for v in val_and_grad(jnp.asarray(x, dtype=jnp.float64))),
+        x0=x0,
+        jac=True,
+        method="L-BFGS-B",
+        bounds=bounds,
+    )
+    th_map = opt.x
+    r0_map = float(th_map[0])
+    de_map = float(np.exp(th_map[1]))
+    al_map = float(th_map[2])
+    z0_map = float(th_map[3])
+    sz_map = float(np.exp(th_map[4]))
+    s_strain_map = float(np.exp(th_map[5]))
+    k_map = 2.0 * de_map * (al_map ** 2)
+
+    h_mat = np.asarray(hess_fn(jnp.asarray(th_map, dtype=jnp.float64)))
+    cov = np.linalg.pinv(h_mat + 1e-4 * np.eye(len(th_map)))
+    std_th = np.sqrt(np.maximum(np.diag(cov), 0.0))
+    r0_err = float(std_th[0])
+    de_err = float(de_map * std_th[1])
+    grad_k = np.array([0.0, k_map, 4.0 * de_map * al_map, 0.0, 0.0, 0.0])
+    k_err = float(np.sqrt(max(grad_k @ cov @ grad_k, 0.0)))
+
+    u_sic = morse_u(r, r0_map, de_map, al_map)
+    f_sic = morse_f(r, r0_map, de_map, al_map)
+    f_sym_target = reference_f_sic if reference_f_sic is not None else f_sic
+    r0_sym = r0_map if reference_f_sic is None else float(r[np.argmin(np.abs(f_sym_target[30:110])) + 30])
+    symbolic = _symbolic_force_discovery(r, f_sym_target, r0_center=r0_sym)
+
+    return TrackResult(
+        track_id="track_G",
+        name="Robust Mixture Latent-3D + Symbolic (v2)",
+        dataset=dataset_name,
+        is_3d_deprojected=True,
+        temperature_free=False,
+        variant="v2",
+        r_grid_A=r,
+        u_sic_eV=u_sic,
+        f_sic_eV_A=f_sic,
+        u_cc_eV=morse_u(r, cc_ref.cc_r0, cc_ref.cc_de, cc_ref.cc_alpha),
+        f_cc_eV_A=morse_f(r, cc_ref.cc_r0, cc_ref.cc_de, cc_ref.cc_alpha),
+        r0_sic_A=r0_map,
+        k_sic_eV_A2=k_map,
+        de_sic_eV=de_map,
+        fmax_sic_eV_A=float(0.5 * de_map * al_map),
+        r0_cc_A=cc_ref.cc_r0,
+        k_cc_eV_A2=float(2.0 * cc_ref.cc_de * cc_ref.cc_alpha ** 2),
+        de_cc_eV=cc_ref.cc_de,
+        kbt_eff_eV=kbt_eff_eV,
+        buckling_z_A=z0_map,
+        r0_sic_err_A=r0_err,
+        k_sic_err_eV_A2=k_err,
+        de_sic_err_eV=de_err,
+        extras={
+            "n_sic3_sites": len(b3_np),
+            "n_sic4_sites": len(b4_np),
+            "buckling_sigma_z_A": sz_map,
+            "inferred_strain_sigma_A": s_strain_map,
+            "outlier_eps": outlier_eps,
+            "symbolic_discovery": symbolic,
+            "refinement_notes": "Added 5% uniform outlier mixture + inferred strain broadening sigma_strain to prevent tail collapse.",
+        },
+    )

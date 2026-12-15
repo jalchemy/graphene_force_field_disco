@@ -14,6 +14,7 @@ from gffd.methods.base import (
     TrackResult,
     buckingham_u,
     compute_graphene_network_stiffness_factor,
+    compute_sic3_network_stiffness_factor,
     extract_first_shell_distances,
     fit_morse_to_u,
     mie_u,
@@ -252,5 +253,97 @@ def run_track_a(
             "bic_comparison": bic_comp,
             "motif_stratified": motif_fits,
             "raw_pmf_sic_eV": u_sic_pmf.tolist(),
+        },
+    )
+
+
+def run_track_a_v2(
+    train_frames: dict[int, dict[str, np.ndarray]],
+    dataset_name: str,
+    sigma_loc_A: float = 0.038,
+    n_bootstrap: int = 40,
+    seed: int = 42,
+) -> TrackResult:
+    """Run Track A v2: motif-pure Si-C3 PMF, well-core weighted fit, and network stiffness correction."""
+    r = DEFAULT_R_GRID
+    c_net_cc = compute_graphene_network_stiffness_factor()
+    c_net_sic = compute_sic3_network_stiffness_factor()
+    k_cc_eff_ref = c_net_cc * 28.9
+
+    dists = extract_first_shell_distances(train_frames)
+    g_cc, w_tilde_cc, r0_cc_peak, k_tilde_cc = _fit_pmf_curve(
+        dists["cc"], r, sigma_loc_A=sigma_loc_A, r_lo=1.12, r_hi=1.72
+    )
+    kbt_eff = float(k_cc_eff_ref / max(k_tilde_cc, 1.0))
+
+    u_cc_pmf = kbt_eff * w_tilde_cc
+    w_cc = np.where((r >= 1.24) & (r <= 1.62) & (g_cc > 0.25 * np.max(g_cc)), g_cc, 0.0)
+    r0_cc, de_cc, alpha_cc, k_cc_morse = fit_morse_to_u(r, u_cc_pmf, weights=w_cc, r0_bounds=(1.34, 1.50))
+
+    # Fit specifically on motif-pure Si_C3_interior to eliminate bimodal Si-C4 / edge mixing
+    d_c3 = extract_first_shell_distances(train_frames, si_motifs_filter=(10,))["sic"]
+    d_target = d_c3 if len(d_c3) >= 25 else dists["sic"]
+
+    g_sic, w_tilde_sic, _, _ = _fit_pmf_curve(
+        d_target, r, sigma_loc_A=sigma_loc_A, r_lo=1.20, r_hi=2.05
+    )
+    # Remove host Si-C3 network coupling (effective -> bare pair PMF curvature)
+    u_sic_pmf = (kbt_eff / max(c_net_sic, 0.5)) * w_tilde_sic
+    w_sic = np.where((r >= 1.36) & (r <= 1.92) & (g_sic > 0.25 * np.max(g_sic)), g_sic, 0.0)
+    r0_sic, de_sic, alpha_sic, k_sic = fit_morse_to_u(
+        r, u_sic_pmf, weights=w_sic, r0_bounds=(1.42, 1.88), de_bounds=(0.6, 8.0)
+    )
+    u_sic = morse_u(r, r0_sic, de_sic, alpha_sic)
+    f_sic = morse_f(r, r0_sic, de_sic, alpha_sic)
+
+    # Frame bootstrap on motif-pure Si_C3_interior
+    rng = np.random.default_rng(seed)
+    frame_keys = sorted(train_frames.keys())
+    boot_r0, boot_k, boot_de = [], [], []
+    for _ in range(n_bootstrap):
+        sample_keys = rng.choice(frame_keys, size=len(frame_keys), replace=True)
+        sub_frames = {idx: train_frames[k] for idx, k in enumerate(sample_keys)}
+        bd = extract_first_shell_distances(sub_frames, si_motifs_filter=(10,))["sic"]
+        if len(bd) < 20:
+            bd = extract_first_shell_distances(sub_frames)["sic"]
+        if len(bd) < 20:
+            continue
+        gs, wts, _, _ = _fit_pmf_curve(bd, r, sigma_loc_A=sigma_loc_A, r_lo=1.20, r_hi=2.05)
+        ws = np.where((r >= 1.36) & (r <= 1.92) & (gs > 0.25 * np.max(gs)), gs, 0.0)
+        r0_b, de_b, _, k_b = fit_morse_to_u(
+            r, (kbt_eff / max(c_net_sic, 0.5)) * wts, weights=ws, r0_bounds=(1.42, 1.88), de_bounds=(0.6, 8.0)
+        )
+        boot_r0.append(r0_b)
+        boot_k.append(k_b)
+        boot_de.append(de_b)
+
+    return TrackResult(
+        track_id="track_A",
+        name="Motif-Pure Deconvolved PMF (v2)",
+        dataset=dataset_name,
+        is_3d_deprojected=False,
+        temperature_free=False,
+        variant="v2",
+        r_grid_A=r,
+        u_sic_eV=u_sic,
+        f_sic_eV_A=f_sic,
+        u_cc_eV=morse_u(r, r0_cc, de_cc, alpha_cc),
+        f_cc_eV_A=morse_f(r, r0_cc, de_cc, alpha_cc),
+        r0_sic_A=r0_sic,
+        k_sic_eV_A2=k_sic,
+        de_sic_eV=de_sic,
+        fmax_sic_eV_A=float(0.5 * de_sic * alpha_sic),
+        r0_cc_A=r0_cc if abs(r0_cc - GRAPHENE_CC_A) < 0.15 else r0_cc_peak,
+        k_cc_eV_A2=k_cc_morse,
+        de_cc_eV=de_cc,
+        kbt_eff_eV=kbt_eff,
+        r0_sic_err_A=float(np.std(boot_r0)) if boot_r0 else None,
+        k_sic_err_eV_A2=float(np.std(boot_k)) if boot_k else None,
+        de_sic_err_eV=float(np.std(boot_de)) if boot_de else None,
+        extras={
+            "c_net_cc": c_net_cc,
+            "c_net_sic3": c_net_sic,
+            "n_sic3_bonds": len(d_target),
+            "refinement_notes": "Motif-pure Si-C3 filtering + well-core weighting + Si-C3 network coupling factor.",
         },
     )

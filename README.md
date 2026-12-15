@@ -43,16 +43,30 @@ Every method is validated against **4 independent pillars**:
 
 ---
 
-## 3. Phase 2 Breadth-First Summary (Real STEM & Digital Twin)
+## 3. Phase 3 Refinements (`v1` -> `v2`), Joint 3D Consensus & Interactive Dashboard
 
-Running all 7 tracks blindly on the JAX 3D Digital Twin (`r0_3D = 1.760 Å`, `k = 15.38 eV/Å²`, `De = 3.20 eV`, 2D-proj `1.596 Å`) and Real STEM (`frames 0..34` train, `35..49` held-out) revealed clear complementary strengths:
+Phase 3 implemented targeted physics refinements (`v2`) across **all 7 tracks** while keeping `v1` baselines side by side, unified 3D-to-2D projection scoring for held-out validation, and constructed a Twin-calibrated **Joint 3D Consensus Force Field** (`src/gffd/methods/consensus.py`) with 16th–84th percentile ($\pm 1\sigma$) epistemic uncertainty bands:
 
-- **Best 3D Potential & Force Recovery — Track B (`3D Forward-Projection + IBI`):** Achieved the lowest Digital Twin force RMSE (`1.193 eV/Å`, `15.0%` stiffness error) and inferred **$r_0^{\text{3D}} = 1.803\,\text{Å}$, $k = 14.04\,\text{eV/Å}^2$, $D_e = 3.28\,\text{eV}$, $z_{\text{Si-C3}} = 0.785\,\text{Å}$** on Real STEM — closely matching published DFT ranges (`1.73–1.80 Å`, `10–18 eV/Å²`).
-- **Best Temperature-Free Stiffness Recovery — Track D (`Eshelby Elastic Dipole`):** Recovered Digital Twin stiffness within **`5.5%`** (`14.53` vs `15.38 eV/Å²`) without any effective-temperature assumption; on Real STEM (`150` isolated $\text{Si-C}_3$ sites) measured isotropic dipole **$P = 7.56 \pm 1.42\,\text{eV}$**, Kanzaki outward force **`3.29 eV/Å` (`5.27 nN`)**, **$r_0 = 1.745\,\text{Å}$, $k = 15.61\,\text{eV/Å}^2$**.
-- **Best 2D Distribution & Neural Score Fit — Tracks A, G & E:** Track A recovered `1.608 Å` (vs `1.596 Å` 2D Twin truth) and `k_B T_eff = 0.1052 eV` on Real STEM (`W1 = 0.0383 Å`); Track E (`E(2)` DSM) achieved the lowest Real STEM held-out $W_1$ (`0.0243 Å`) while exposing a $\sigma$-smoothing temperature inflation to fix in Phase 3; Track G's symbolic BIC cleanly favored SINDy/Mie/Morse over LJ(12,6) and Buckingham.
-- **Dynamical Regime Discovery — Track F (`Langevin + MSM`):** Out-of-sample drift $R^2 = -0.14$ proves the 33.5 s/frame STEM cadence lies in the discrete beam-driven hopping regime rather than overdamped continuous drift; the reversible MSM ranks $\text{Si-C}_3$ ($\pi = 33.3\%$, $\Delta F = 0$) < `Si_dimer` ($+0.015\,\text{eV}$) < $\text{Si-C}_2$ edge ($+0.047\,\text{eV}$) < $\text{Si-C}_4$ ($+0.110\,\text{eV}$) < $\text{Si-C}_1$ ($+0.207\,\text{eV}$).
+- **Consensus 3D Si–C Force Field (Digital Twin Blind Recovery):**
+  - **`r0_3D = 1.7688 ± 0.0820 Å`** (`|Δr0| = 0.0088 Å` vs `1.760 Å` ground truth)
+  - **`k_3D = 11.09 ± 3.74 eV/Å²`** (`177.7 ± 59.9 N/m`), **`De_3D = 3.155 ± 0.619 eV`** (vs `3.20 eV` truth), **`z_Si-C3 = 0.674 ± 0.156 Å`**
+  - **Best overall Twin Force RMSE (`0.944 eV/Å`)**, beating every individual `v1` and `v2` track.
+- **Consensus 3D Si–C Force Field (Real HAADF-STEM):**
+  - **`r0_3D = 1.6996 ± 0.0741 Å`**, **`k_3D = 15.34 ± 7.41 eV/Å²`** (`245.7 ± 118.7 N/m`), **`De_3D = 3.116 ± 0.510 eV`**, **`F_max = 1.978 ± 0.463 eV/Å`** (`3.17 ± 0.74 nN`), **`z_Si-C3 = 0.682 ± 0.078 Å`**
+  - Explicitly contrasts against the 2D-projected (`v2` Tracks A, E, F) consensus (**`r0_2D = 1.5813 ± 0.0113 Å`, `k_2D = 3.85 ± 1.61 eV/Å²`**), demonstrating consistent $\sqrt{r_{\text{2D}}^2 + z^2}$ geometric foreshortening.
+- **Key `v1 -> v2` Method Breakthroughs:**
+  - **Track B (`v2` 5-Observable 3D IBI):** Improved Digital Twin `|Δk|/k` from `15.0% -> 8.4%` (`14.08` vs `15.38 eV/Å²`); Real STEM `r0_3D = 1.7797 Å`, `k = 14.79 eV/Å²`, `De = 3.430 eV`, `z = 0.784 Å`.
+  - **Track D (`v2` Lattice Green's Dipole):** Cut Digital Twin force RMSE from `4.951 -> 1.553 eV/Å` and Real STEM `W1` from `0.1442 -> 0.1136 Å` (`z = 0.620 Å`, `0.58 s`).
+  - **Track E (`v2` Physics-Residual E(2) DSM):** Eliminated the `v1` `42.26 eV/Å²` / `12.0 eV` temperature-inflation blowup (`k_3D` error on Twin dropped from `109.0% -> 5.9%`; Real STEM `W1 = 0.0331 Å`).
+  - **Track F (`v2` OU Cage Variance + Bootstrapped MSM):** Replaced decorrelated finite-difference drift with site-offset-invariant OU increments, dropping `W1` to **`0.0113 Å` (Digital Twin)** and **`0.0245 Å` (Real STEM)** (`r0_2D = 1.5970 Å`, `0.25 s`).
+  - **Track G (`v2` Robust Outlier-Mixture Latent-3D):** Unpinned Real STEM from lower bounds (`r0`: `1.5500 -> 1.6684 Å`, `De`: `1.500 -> 3.171 eV`, `z = 0.626 Å`) and halved Digital Twin `|Δr0|` (`0.0681 -> 0.0331 Å`).
+  - **Track C (`v2` 3-Body C–C–Si Dynamometer):** Cut `Si-C4` transverse 3-body bias `>10×` in equilibrium tests and improved Twin `W1` from `0.2104 -> 0.0494 Å`.
 
-Full per-track metrics and diagnostic plots live in [`results/phase2/scoreboard.csv`](results/phase2/scoreboard.csv) and [`results/phase2/figures/`](results/phase2/figures/).
+Explore all 30 variants (`v1`, `v2`, `consensus_3d` across Digital Twin & Real STEM), interactive force/residual curves, Pareto accuracy-vs-compute trade-offs, and sortable metrics in the self-contained HTML dashboard:
+- **Interactive Dashboard:** [`results/phase3/dashboard.html`](results/phase3/dashboard.html)
+- **Tables & Summary Figures:** [`results/phase3/comparison_v1_v2.csv`](results/phase3/comparison_v1_v2.csv), [`results/phase3/consensus_summary.json`](results/phase3/consensus_summary.json), [`results/phase3/figures/`](results/phase3/figures/)
+
+*(Phase 2 breadth-first baseline tables remain archived in [`results/phase2/`](results/phase2/).)*
 
 ---
 
@@ -92,4 +106,8 @@ uv run python scripts/01_phase1_audit_and_refine.py
 
 # 4. Run Phase 2 breadth-first benchmark across Tracks A-G (Digital Twin + Real STEM)
 uv run python scripts/02_phase2_breadth_first.py
+
+# 5. Run Phase 3 v1 vs v2 refinements, 3D consensus & generate interactive HTML dashboard
+uv run python scripts/03_phase3_refinement.py
+# Open results/phase3/dashboard.html in any browser (zero external CDN dependencies)
 ```

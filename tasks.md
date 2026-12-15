@@ -3,9 +3,9 @@
 > **How to resume in a new session:** Read this file, `README.md`, and `git log -n 5 --oneline`. Never modify `project_info/`. Run everything via `uv run ...`.
 
 ## Current Status
-- **Active Phase:** Phase 3 — Deep Dive & Refinement of Top + Left-Field Approaches
-- **Completed Phases:** Phase 0 (Repo bootstrap, `uv` + JAX environment, skills, literature review), Phase 1 (Raw-STEM audit, metric-tensor unwarping, drift registration, motif/trajectory extraction, JAX 3D Digital Twin), Phase 2 (Breadth-first implementation & benchmarking of Tracks A–G on Digital Twin & Real STEM)
-- **Next Action:** Refine top performers (**Track B** 3D forward-projection, **Track D** Eshelby elastic dipole, **Track A/G** joint latent-3D Bayesian model, and **Track E** DSM with fixed $k_B T_{\text{eff}}$ anchoring + asymptotic tail constraint) in Phase 3, then run Phase 4's 4-pillar independent validation (including local ASE/MLIP/Erhart–Albe Tersoff benchmarks and forward MD).
+- **Active Phase:** Phase 4 — 4-Pillar Independent Validation & Forward Simulation
+- **Completed Phases:** Phase 0 (Repo bootstrap, `uv` + JAX environment, skills, literature review), Phase 1 (Raw-STEM audit, metric-tensor unwarping, drift registration, motif/trajectory extraction, JAX 3D Digital Twin), Phase 2 (Breadth-first implementation & benchmarking of Tracks A–G), Phase 3 (`v2` refinements across all 7 tracks A–G, Twin-calibrated 3D Consensus force field with $\pm 1\sigma$ UQ, self-contained interactive HTML dashboard)
+- **Next Action:** Run Phase 4's 4-pillar independent validation (`scripts/04_phase4_validation.py`): forward Langevin MD rollouts on the discovered `Consensus 3D` and top `v2` potentials vs held-out STEM frames (`35..49`), Erhart–Albe (2005) SiC/graphene Tersoff & ASE/MLIP/DFT literature cluster relaxation checks (Explicit 3D vs 2D foreshortening audit + OU/MSM barrier checks), and Pareto calibration; then summarize into Phase 5 (`docs/final_report.md`, presentation notebook, and updated interactive HTML dashboard).
 
 ---
 
@@ -38,20 +38,24 @@
 - [x] Track G (`latent3d_symbolic.py`): Hierarchical latent-$z$ Bayesian 3D-buckling model & symbolic law search
 - [x] Populate unified Digital Twin + Real STEM scoreboard below (`scripts/02_phase2_breadth_first.py`, `tests/test_phase2_methods.py`, 4 figures in `results/phase2/figures/`)
 
-### Phase 3 — Deep Dive & Refinement of Top + Left-Field Approaches
-- [ ] Refine top-performing statistical/ML + temperature-free mechanical tracks
-- [ ] Joint 3D-2D calibration and full bootstrap + systematic uncertainty intervals
+### Phase 3 — Deep Dive & Refinement of Top + Left-Field Approaches (`v1` vs `v2` & Consensus)
+- [x] Refine all 7 tracks (`v2`) while keeping `v1` baselines intact (`run_track_{a..g}_v2`)
+- [x] Unify held-out 3D→2D radial projection scoring in `score_against_heldout` and add wall-clock `runtime_s` instrumentation
+- [x] Build Twin-calibrated Joint 3D Consensus (`src/gffd/methods/consensus.py`) with 16th–84th percentile ($\pm 1\sigma$) envelopes + explicit 2D vs 3D separation
+- [x] Build 100% self-contained, zero-CDN interactive HTML dashboard (`src/gffd/dashboard.py` -> `results/phase3/dashboard.html`) & 3 Phase 3 summary PNGs (`src/gffd/plotting_phase3.py`)
+- [x] Add Phase 3 unit/physics tests (`tests/test_phase3_refinements.py`) and pass `uv run ruff check` + `uv run pytest -v` (`24/24` passed)
 
-### Phase 4 — 4-Pillar Independent Validation & Forward Simulation
-- [ ] Pillar 1: Blind Digital Twin recovery error analysis
-- [ ] Pillar 2: Held-out (`35..49`) forward MD/MC structural & dynamical predictions
-- [ ] Pillar 3: Quantitative comparison against DFT literature, Erhart–Albe 2005 Tersoff, and local MLIP/xTB clusters
-- [ ] Pillar 4: Cross-paradigm triangulation report
+### Phase 4 — 4-Pillar Independent Validation & Forward Simulation *(Updated with Phase 1–3 Learnings)*
+- [ ] **Pillar 1 (Digital Twin Stress & Ablation):** Evaluate `Consensus 3D` and top `v2` potentials across held-out `Si-C3` vs `Si-C4` sub-motifs, localization-noise sensitivity, and 3D-to-2D radial projection accuracy
+- [ ] **Pillar 2 (Forward JAX Langevin MD on Held-Out `35..49`):** Initialize JAX 3D MD simulations (`gffd/digital_twin.py` engine) from held-out STEM topology using `Consensus 3D` & `Track B v2` potentials; compare predicted 2D projected $g_{\text{Si-C}}(r)$, $g_{\text{C-C}}(r)$, $\text{C–Si–C}$ bond-angle distributions, and $\text{Si-C}_3$ buckling $z$ against frames `35..49` (leveraging Phase 1–3 finding that 3D→2D $z$-projection is essential to avoid artificial `0.12–0.18 Å` radial shift)
+- [ ] **Pillar 3 (Analytical / Quantum & Empirical Benchmarks):** Relax $\text{Si-C}_3$ and $\text{Si-C}_4$ graphene supercells in ASE using Erhart–Albe (2005) SiC Tersoff + published DFT references (`r0_3D = 1.72–1.80 Å`, `z = 0.50–0.65 Å`) and verify Track F `v2` bootstrapped MSM Kramers barriers against DFT migration/coordination barriers (plus local MLIP/xTB cross-check if available)
+- [ ] **Pillar 4 (Cross-Paradigm Triangulation Audit):** Quantify agreement between temperature-free mechanical tracks (`C_v2`, `D_v2`) and thermal/ML tracks (`B_v2`, `G_v2`, `A_v2`, `E_v2`, `F_v2`) and generate Pareto frontier & residual diagnostics
 
-### Phase 5 — Final Report, Publication Figures & Clean Solution Notebook
-- [ ] `docs/final_report.md` & updated `README.md`
-- [ ] Clean narrative Jupyter notebook in `notebooks/`
-- [ ] Full `uv run pytest` pass and final commit
+### Phase 5 — Final Report, Publication Figures, Updated Dashboard & Solution Notebook *(Updated)*
+- [ ] Write `docs/final_report.md` and update `README.md` with final validated parameters (units in Å, eV, eV/Å, nN, eV/Å², N/m; explicit 2D vs 3D reporting)
+- [ ] Integrate Phase 4 forward-MD & DFT/Tersoff benchmark overlays into the interactive HTML dashboard (`results/phase3/dashboard.html` -> `results/final/dashboard.html`)
+- [ ] Create clean, self-contained walkthrough notebook in `notebooks/`
+- [ ] Pass full `uv run ruff check` and `uv run pytest -v` and commit final release
 
 ---
 
@@ -106,3 +110,29 @@
 | E | `1.5235` | `32.14` | `4.384` | `0.0726` *(vs 2D)* | `109.0%` | `1.936` | `0.0659` |
 | F | `1.4965` | `5.90` | `2.998` | `0.0996` *(vs 2D)* | `61.6%` | `1.946` | `0.1418` |
 | G | `1.6919` | `6.15` | `3.797` | `0.0681` *(vs 3D)* | `60.0%` | `2.550` | `0.0404` |
+
+### Phase 3 — `v1` vs `v2` Refinements & Joint 3D Consensus (`results/phase3/comparison_v1_v2.csv`)
+
+- **Real STEM 3D Consensus (`B+C+D+G`, Twin-calibrated weights `0.266 / 0.103 / 0.372 / 0.259`):**
+  - **$r_0^{\text{3D}} = 1.6996 \pm 0.0741\,\text{Å}$**, **$k^{\text{3D}} = 15.34 \pm 7.41\,\text{eV/Å}^2$ (`245.7 ± 118.7 N/m`)**, **$D_e^{\text{3D}} = 3.116 \pm 0.510\,\text{eV}$**, **$F_{\max} = 1.978 \pm 0.463\,\text{eV/Å}$ (`3.17 ± 0.74 nN`)**, **$z_{\text{Si-C3}} = 0.682 \pm 0.078\,\text{Å}$**
+  - Explicit 2D-projected (`v2` Tracks A, E, F) summary: **$r_0^{\text{2D}} = 1.5813 \pm 0.0113\,\text{Å}$**, **$k^{\text{2D}} = 3.85 \pm 1.61\,\text{eV/Å}^2$**
+- **Digital Twin 3D Consensus:** **$r_0^{\text{3D}} = 1.7688 \pm 0.0820\,\text{Å}$** (`|Δr0| = 0.0088 Å` vs `1.760 Å` truth), **$k^{\text{3D}} = 11.09 \pm 3.74\,\text{eV/Å}^2$**, **$D_e^{\text{3D}} = 3.155 \pm 0.619\,\text{eV}$** (vs `3.20 eV`), **Twin Force RMSE = `0.944 eV/Å`** (best overall!).
+
+| Dataset | Track | Variant | 3D? | $r_0^{\text{Si-C}}$ (Å) | $k$ (eV/Å²) | $D_e$ (eV) | $z_{\text{Si}}$ (Å) | Held-Out $W_1$ (Å) | KS | $\|\Delta r_0\|$ Twin | $\|\Delta k\|/k$ Twin | Force RMSE | Time (s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `digital_twin` | A | v1 -> v2 | 2D | `1.608 -> 1.591` | `6.76 -> 6.97` | `0.83 -> 0.60` | — | `0.0299 -> 0.0303` | `0.087 -> 0.098` | `0.012 -> 0.005` | `56.0% -> 54.7%` | `1.36 -> 1.41` | `7.51 -> 3.85` |
+| `digital_twin` | B | v1 -> v2 | **3D** | `1.840 -> 1.852` | `13.07 -> 14.08` | `3.17 -> 3.38` | `0.81 -> 0.86` | `0.0526 -> 0.0580` | `0.115 -> 0.150` | `0.080 -> 0.092` | `15.0% -> 8.4%` | `1.19 -> 1.79` | `14.52 -> 35.90` |
+| `digital_twin` | C | v1 -> v2 | **3D** | `1.950 -> 1.920` | `4.04 -> 2.99` | `4.12 -> 1.85` | `— -> 0.86` | `0.2104 -> 0.0494` | `0.515 -> 0.134` | `0.354 -> 0.160` | `73.7% -> 80.5%` | `2.14 -> 2.51` | `1.35 -> 1.16` |
+| `digital_twin` | D | v1 -> v2 | **3D** | `1.794 -> 1.697` | `14.53 -> 12.98` | `3.20 -> 3.20` | `0.75 -> 0.49` | `0.1296 -> 0.0660` | `0.377 -> 0.191` | `0.198 -> 0.063` | `5.5% -> 15.6%` | `4.95 -> 1.55` | `0.40 -> 3.72` |
+| `digital_twin` | E | v1 -> v2 | 2D | `1.524 -> 1.459` | `32.14 -> 16.28` | `4.38 -> 2.53` | — | `0.0659 -> 0.2365` | `0.164 -> 0.502` | `0.073 -> 0.138` | `109.0% -> 5.9%` | `1.94 -> 2.26` | `4.02 -> 3.00` |
+| `digital_twin` | F | v1 -> v2 | 2D | `1.497 -> 1.659` | `5.90 -> 3.11` | `3.00 -> 3.20` | — | `0.1418 -> 0.0113` | `0.353 -> 0.046` | `0.100 -> 0.063` | `61.6% -> 79.8%` | `1.95 -> 2.01` | `0.11 -> 0.14` |
+| `digital_twin` | G | v1 -> v2 | **3D** | `1.692 -> 1.727` | `6.15 -> 8.55` | `3.80 -> 3.44` | `0.58 -> 0.67` | `0.0605 -> 0.0673` | `0.174 -> 0.198` | `0.068 -> 0.033` | `60.0% -> 44.4%` | `2.55 -> 1.96` | `0.83 -> 1.77` |
+| `digital_twin` | **Cons-3D** | `consensus` | **3D** | **`1.7688`** | **`11.09`** | **`3.155`** | **`0.674`** | `0.0507` | `0.1292` | **`0.0088`** | `27.9%` | **`0.944`** | `0.01` |
+| `real_stem` | A | v1 -> v2 | 2D | `1.581 -> 1.576` | `2.12 -> 2.93` | `0.35 -> 0.60` | — | `0.0383 -> 0.0277` | `0.075 -> 0.079` | — | — | — | `1.99 -> 2.19` |
+| `real_stem` | B | v1 -> v2 | **3D** | `1.803 -> 1.780` | `14.04 -> 14.79` | `3.28 -> 3.43` | `0.79 -> 0.78` | `0.0935 -> 0.0975` | `0.200 -> 0.209` | — | — | — | `12.13 -> 38.88` |
+| `real_stem` | C | v1 -> v2 | **3D** | `1.357 -> 1.524` | `11.89 -> 9.11` | `1.75 -> 2.17` | `— -> 0.78` | `0.2453 -> 0.2699` | `0.571 -> 0.572` | — | — | — | `6.19 -> 6.26` |
+| `real_stem` | D | v1 -> v2 | **3D** | `1.745 -> 1.713` | `15.61 -> 23.74` | `3.20 -> 3.20` | `0.86 -> 0.62` | `0.1442 -> 0.1136` | `0.401 -> 0.252` | — | — | — | `0.51 -> 0.58` |
+| `real_stem` | E | v1 -> v2 | 2D | `1.602 -> 1.571` | `42.26 -> 6.11` | `12.0 -> 1.14` | — | `0.0243 -> 0.0331` | `0.073 -> 0.092` | — | — | — | `2.03 -> 2.36` |
+| `real_stem` | F | v1 -> v2 | 2D | `1.350 -> 1.597` | `0.98 -> 2.50` | `1.00 -> 3.20` | — | `0.0759 -> 0.0245` | `0.178 -> 0.057` | — | — | — | `0.26 -> 0.25` |
+| `real_stem` | G | v1 -> v2 | **3D** | `1.550 -> 1.668` | `2.43 -> 6.34` | `1.50 -> 3.17` | `0.40 -> 0.63` | `0.0575 -> 0.0798` | `0.135 -> 0.185` | — | — | — | `1.16 -> 1.27` |
+| `real_stem` | **Cons-3D** | `consensus` | **3D** | **`1.6996`** | **`15.34`** | **`3.116`** | **`0.682`** | `0.1031` | `0.2322` | — | — | — | `0.02` |

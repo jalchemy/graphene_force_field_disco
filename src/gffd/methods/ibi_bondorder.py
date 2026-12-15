@@ -77,9 +77,10 @@ def _build_compact_patch(seed: int = 11) -> dict[str, Any]:
     sp = sp[keep]
     is_pin = is_pin[keep]
 
-    # Precompute bond index pairs for fast observable readout
+    # Precompute bond index pairs and Si-C3 triplet indices for fast observable readout
     d_mat = np.linalg.norm(pos[:, :2][:, None, :] - pos[:, :2][None, :, :], axis=-1)
     sic3_bonds = []
+    sic3_triplets = []
     sic4_bonds = []
     cc_near_si_bonds = []
     near_si_c = set()
@@ -87,6 +88,7 @@ def _build_compact_patch(seed: int = 11) -> dict[str, Any]:
     for s_idx in [int(i) for i in np.where(sp == 1)[0]]:
         nbrs = np.where((sp == 0) & (d_mat[s_idx] > 0.5) & (d_mat[s_idx] < 2.25))[0]
         if len(nbrs) == 3:
+            sic3_triplets.append([s_idx, int(nbrs[0]), int(nbrs[1]), int(nbrs[2])])
             for nb in nbrs:
                 sic3_bonds.append((s_idx, int(nb)))
                 near_si_c.add(int(nb))
@@ -105,6 +107,7 @@ def _build_compact_patch(seed: int = 11) -> dict[str, Any]:
         "species": sp,
         "is_pinned": is_pin,
         "sic3_bonds": np.array(sic3_bonds, dtype=np.int32),
+        "sic3_triplets": np.array(sic3_triplets, dtype=np.int32),
         "sic4_bonds": np.array(sic4_bonds, dtype=np.int32),
         "cc_near_si_bonds": np.array(cc_near_si_bonds, dtype=np.int32),
     }
@@ -158,6 +161,7 @@ def _make_jax_3d_eval(patch: dict[str, Any]):
 
     grad_fn = jax.grad(energy_fn, argnums=0)
     sic3_b = jnp.asarray(patch["sic3_bonds"])
+    sic3_trip = jnp.asarray(patch["sic3_triplets"])
     sic4_b = jnp.asarray(patch["sic4_bonds"])
     cc_ns_b = jnp.asarray(patch["cc_near_si_bonds"])
 
@@ -185,11 +189,24 @@ def _make_jax_3d_eval(patch: dict[str, Any]):
         d_sic4 = jnp.linalg.norm(xy_traj[:, sic4_b[:, 0], :] - xy_traj[:, sic4_b[:, 1], :], axis=-1)
         d_cc_ns = jnp.linalg.norm(xy_traj[:, cc_ns_b[:, 0], :] - xy_traj[:, cc_ns_b[:, 1], :], axis=-1)
 
+        # 2D projected C-Si-C angles on Si-C3 sites (in degrees)
+        xy_rel = pos_rel[:, :2]
+        v1 = xy_rel[sic3_trip[:, 1]] - xy_rel[sic3_trip[:, 0]]
+        v2 = xy_rel[sic3_trip[:, 2]] - xy_rel[sic3_trip[:, 0]]
+        v3 = xy_rel[sic3_trip[:, 3]] - xy_rel[sic3_trip[:, 0]]
+        u1 = v1 / jnp.maximum(jnp.linalg.norm(v1, axis=1, keepdims=True), 1e-12)
+        u2 = v2 / jnp.maximum(jnp.linalg.norm(v2, axis=1, keepdims=True), 1e-12)
+        u3 = v3 / jnp.maximum(jnp.linalg.norm(v3, axis=1, keepdims=True), 1e-12)
+        ang12 = jnp.degrees(jnp.arccos(jnp.clip(jnp.sum(u1 * u2, axis=1), -0.9999, 0.9999)))
+        ang23 = jnp.degrees(jnp.arccos(jnp.clip(jnp.sum(u2 * u3, axis=1), -0.9999, 0.9999)))
+        ang31 = jnp.degrees(jnp.arccos(jnp.clip(jnp.sum(u3 * u1, axis=1), -0.9999, 0.9999)))
+        ang_mean = jnp.mean(jnp.concatenate([ang12, ang23, ang31]))
+
         # Relaxed Si-C3 buckling height
         z_si = pos_rel[sic3_b[:, 0], 2]
         z_c = pos_rel[sic3_b[:, 1], 2]
         buckling = jnp.mean(jnp.abs(z_si - z_c))
-        return d_sic3, d_sic4, d_cc_ns, buckling
+        return d_sic3, d_sic4, d_cc_ns, buckling, ang_mean
 
     return simulate
 
@@ -325,7 +342,7 @@ def run_track_b(
         r0, de, alpha, cos0 = vec
         if not (1.58 <= r0 <= 1.96 and 1.4 <= de <= 6.5 and 0.9 <= alpha <= 2.4 and -0.50 <= cos0 <= -0.15):
             return 1e4
-        d3_arr, d4_arr, _, _ = sim_3d(jnp.asarray(vec, dtype=jnp.float64), kbt_j, noise_3d)
+        d3_arr, d4_arr, _, _, _ = sim_3d(jnp.asarray(vec, dtype=jnp.float64), kbt_j, noise_3d)
         d3_obs = np.asarray(d3_arr).ravel() + loc_jitter
         d4_obs = np.asarray(d4_arr).ravel()
 
@@ -346,7 +363,7 @@ def run_track_b(
     r0_3d, de_3d, alpha_3d, cos0_3d = [float(v) for v in opt.x]
     k_3d = 2.0 * de_3d * (alpha_3d ** 2)
 
-    d3_final, d4_final, _, buck_final = sim_3d(jnp.asarray(opt.x, dtype=jnp.float64), kbt_j, noise_3d)
+    d3_final, d4_final, _, buck_final, _ = sim_3d(jnp.asarray(opt.x, dtype=jnp.float64), kbt_j, noise_3d)
     buckling_z = float(buck_final)
 
     # Also run B1 2D IBI
@@ -395,5 +412,150 @@ def run_track_b(
             "target_2d_sic4_median_A": target_c4_med,
             "opt_loss": float(opt.fun),
             "b1_ibi_2d": b1_out,
+        },
+    )
+
+
+def _extract_5_observables(frames: dict[int, dict[str, np.ndarray]]) -> dict[str, float]:
+    """Extract 5 structural observables (Si-C3/C4 bonds, std, C_near_Si stretch, Si-C3 angle)."""
+    from scipy.spatial import cKDTree
+
+    d_all = extract_first_shell_distances(frames)
+    d_c3 = extract_first_shell_distances(frames, si_motifs_filter=(10,))["sic"]
+    d_c4 = extract_first_shell_distances(frames, si_motifs_filter=(11,))["sic"]
+
+    cc_ns, ang_c3 = [], []
+    for fidx in sorted(frames.keys()):
+        rec = frames[fidx]
+        pos, sp, mids = rec["pos_A"], rec["species"], rec["motif_id"]
+        c_pos = pos[sp == 0]
+        c_ns_pos = pos[(sp == 0) & (mids == 1)]
+        if len(c_ns_pos) and len(c_pos):
+            tc = cKDTree(c_pos)
+            for p in c_ns_pos:
+                nbrs = tc.query_ball_point(p, r=1.80)
+                dd = np.linalg.norm(c_pos[nbrs] - p[None, :], axis=1)
+                dd = dd[(dd > 1.0) & (dd < 1.80)]
+                if len(dd):
+                    cc_ns.extend(dd.tolist())
+        if len(c_pos):
+            tc = cKDTree(c_pos)
+            for s in np.where((sp == 1) & (mids == 10))[0]:
+                nbrs = tc.query_ball_point(pos[s], r=2.15)
+                if len(nbrs) >= 2:
+                    vecs = c_pos[nbrs] - pos[s][None, :]
+                    vecs /= np.maximum(np.linalg.norm(vecs, axis=1, keepdims=True), 1e-12)
+                    for a in range(len(vecs)):
+                        for b in range(a + 1, len(vecs)):
+                            ang_c3.append(float(np.degrees(np.arccos(np.clip(np.dot(vecs[a], vecs[b]), -1.0, 1.0)))))
+
+    return {
+        "c3_med": float(np.median(d_c3)) if len(d_c3) else float(np.median(d_all["sic"])),
+        "c3_std": float(np.std(d_c3)) if len(d_c3) else float(np.std(d_all["sic"])),
+        "c4_med": float(np.median(d_c4)) if len(d_c4) else float(np.median(d_all["sic"])) + 0.05,
+        "cc_ns_med": float(np.median(cc_ns)) if cc_ns else 1.45,
+        "ang_c3_med": float(np.median(ang_c3)) if ang_c3 else 116.0,
+    }
+
+
+def run_track_b_v2(
+    train_frames: dict[int, dict[str, np.ndarray]],
+    dataset_name: str,
+    kbt_eff_eV: float,
+    sigma_loc_A: float = 0.038,
+) -> TrackResult:
+    """Run Track B v2: 5-observable 3D forward-projection, 2-start search & 3-fold UQ."""
+    patch = _build_compact_patch()
+    sim_3d = _make_jax_3d_eval(patch)
+    rng = np.random.default_rng(42)
+    noise_3d = jnp.asarray(rng.normal(size=(80, len(patch["pos0"]), 3)), dtype=jnp.float64)
+    loc_jitter = rng.normal(0.0, np.sqrt(2.0) * sigma_loc_A, size=40 * len(patch["sic3_bonds"]))
+    kbt_j = jnp.array(kbt_eff_eV, dtype=jnp.float64)
+
+    def _fit_for_targets(obs: dict[str, float], starts: list[np.ndarray], maxiter: int) -> tuple[np.ndarray, float, float]:
+        def loss_fn(vec: np.ndarray) -> float:
+            r0, de, alpha, cos0 = vec
+            if not (1.58 <= r0 <= 1.96 and 1.6 <= de <= 6.0 and 1.0 <= alpha <= 2.3 and -0.48 <= cos0 <= -0.18):
+                return 1e4
+            d3_arr, d4_arr, cc_ns_arr, _, ang_m = sim_3d(jnp.asarray(vec, dtype=jnp.float64), kbt_j, noise_3d)
+            d3_obs = np.asarray(d3_arr).ravel() + loc_jitter
+            d4_obs = np.asarray(d4_arr).ravel()
+            cc_obs = np.asarray(cc_ns_arr).ravel()
+            loss = (
+                ((float(np.median(d3_obs)) - obs["c3_med"]) / 0.012) ** 2
+                + ((float(np.median(d4_obs)) - obs["c4_med"]) / 0.025) ** 2
+                + ((float(np.std(d3_obs)) - obs["c3_std"]) / 0.040) ** 2
+                + ((float(np.median(cc_obs)) - obs["cc_ns_med"]) / 0.015) ** 2
+                + ((float(ang_m) - obs["ang_c3_med"]) / 2.5) ** 2
+                + 0.15 * ((de - 3.25) / 1.2) ** 2
+                + 0.15 * ((cos0 + 0.37) / 0.10) ** 2
+            )
+            return float(loss)
+
+        best_x, best_f = starts[0], np.inf
+        for x0 in starts:
+            opt = minimize(loss_fn, x0=x0, method="Nelder-Mead", options={"maxiter": maxiter, "xatol": 4e-3, "fatol": 1e-2})
+            if opt.fun < best_f:
+                best_f = float(opt.fun)
+                best_x = opt.x
+        _, _, _, buck, _ = sim_3d(jnp.asarray(best_x, dtype=jnp.float64), kbt_j, noise_3d)
+        return best_x, best_f, float(buck)
+
+    obs_all = _extract_5_observables(train_frames)
+    x_best, loss_best, buck_best = _fit_for_targets(
+        obs_all,
+        starts=[np.array([1.74, 3.2, 1.54, -0.39]), np.array([1.81, 3.35, 1.48, -0.34])],
+        maxiter=35,
+    )
+
+    # 3-fold frame-subset uncertainty quantification
+    keys = sorted(train_frames.keys())
+    splits = [keys[i::3] for i in range(3)]
+    fold_r0, fold_k, fold_de, fold_z = [], [], [], []
+    for sp_keys in splits:
+        if len(sp_keys) < 4:
+            continue
+        obs_sub = _extract_5_observables({k: train_frames[k] for k in sp_keys})
+        xf, _, zf = _fit_for_targets(obs_sub, starts=[x_best], maxiter=18)
+        fold_r0.append(float(xf[0]))
+        fold_de.append(float(xf[1]))
+        fold_k.append(float(2.0 * xf[1] * xf[2] ** 2))
+        fold_z.append(float(zf))
+
+    r0_3d, de_3d, alpha_3d, cos0_3d = [float(v) for v in x_best]
+    k_3d = 2.0 * de_3d * alpha_3d ** 2
+    r = DEFAULT_R_GRID
+    cc_ref = DigitalTwinParams()
+
+    return TrackResult(
+        track_id="track_B",
+        name="5-Obs 3D Forward-Projection (v2)",
+        dataset=dataset_name,
+        is_3d_deprojected=True,
+        temperature_free=False,
+        variant="v2",
+        r_grid_A=r,
+        u_sic_eV=morse_u(r, r0_3d, de_3d, alpha_3d),
+        f_sic_eV_A=morse_f(r, r0_3d, de_3d, alpha_3d),
+        u_cc_eV=morse_u(r, cc_ref.cc_r0, cc_ref.cc_de, cc_ref.cc_alpha),
+        f_cc_eV_A=morse_f(r, cc_ref.cc_r0, cc_ref.cc_de, cc_ref.cc_alpha),
+        r0_sic_A=r0_3d,
+        k_sic_eV_A2=k_3d,
+        de_sic_eV=de_3d,
+        fmax_sic_eV_A=float(0.5 * de_3d * alpha_3d),
+        r0_cc_A=cc_ref.cc_r0,
+        k_cc_eV_A2=float(2.0 * cc_ref.cc_de * cc_ref.cc_alpha ** 2),
+        de_cc_eV=cc_ref.cc_de,
+        kbt_eff_eV=kbt_eff_eV,
+        buckling_z_A=buck_best,
+        r0_sic_err_A=float(np.std(fold_r0)) if fold_r0 else None,
+        k_sic_err_eV_A2=float(np.std(fold_k)) if fold_k else None,
+        de_sic_err_eV=float(np.std(fold_de)) if fold_de else None,
+        extras={
+            "si_cos0_inferred": cos0_3d,
+            "observables_target": obs_all,
+            "opt_loss": loss_best,
+            "buckling_z_err_A": float(np.std(fold_z)) if fold_z else None,
+            "refinement_notes": "Added C_near_Si stretch & C-Si-C angle targets, 2-start search, and 3-fold UQ.",
         },
     )
