@@ -38,13 +38,17 @@ DFT_LITERATURE_REFS: dict[str, Any] = {
 
 
 def make_candidate_params(rec: dict[str, Any], label: str | None = None) -> dict[str, Any]:
-    """Convert a Phase 3 summary record into a calibrated 3D/2D DigitalTwinParams model."""
+    """Convert a Phase 3/4 summary record into a calibrated 3D/2D DigitalTwinParams model."""
     r0 = float(rec["r0_sic_A"])
     de = float(rec["de_sic_eV"])
     k = float(rec["k_sic_eV_A2"])
     alpha = float(np.sqrt(max(k, 1.0) / (2.0 * max(de, 0.5))))
     z_target = float(rec.get("buckling_z_A") or 0.0) if rec.get("is_3d_deprojected") else 0.0
-    if z_target > 0.05:
+    mb = rec.get("manybody_params") or rec.get("extras", {}).get("manybody_params") or {}
+
+    if "si_cos0" in mb:
+        si_cos0 = float(mb["si_cos0"])
+    elif z_target > 0.05:
         sin_ratio = min(z_target / max(r0, 1.4), 0.58)
         si_cos0 = float(np.clip(-0.62 + 1.50 * (sin_ratio ** 2), -0.44, -0.18))
     else:
@@ -54,7 +58,11 @@ def make_candidate_params(rec: dict[str, Any], label: str | None = None) -> dict
         sic_r0=r0,
         sic_de=de,
         sic_alpha=alpha,
+        si_lambda=float(mb.get("si_lambda", 2.00)),
         si_cos0=si_cos0,
+        sic_gamma_bo=float(mb.get("sic_gamma_bo", 0.0)),
+        si_c4_angular_scale=float(mb.get("si_c4_angular_scale", 1.0)),
+        sisi_r0=float(mb.get("sisi_r0", 2.350)),
         sic_r_on=max(r0 + 0.35, 2.05),
         sic_r_off=max(r0 + 0.72, 2.45),
     )
@@ -69,6 +77,7 @@ def make_candidate_params(rec: dict[str, Any], label: str | None = None) -> dict
         "k_sic_eV_A2": k,
         "de_sic_eV": de,
         "alpha_Ainv": alpha,
+        "manybody_params": dict(mb),
     }
 
 

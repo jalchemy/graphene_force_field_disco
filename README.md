@@ -6,6 +6,7 @@
 > - **Journal-Style Final Report:** [`docs/final_report.md`](docs/final_report.md)
 > - **Executable Walkthrough Notebook:** [`notebooks/graphene_force_field_discovery.ipynb`](notebooks/graphene_force_field_discovery.ipynb)
 > - **Interactive Phase 4+3 HTML Dashboard:** [`results/phase4/dashboard.html`](results/phase4/dashboard.html) (and Phase 3 archive [`results/phase3/dashboard.html`](results/phase3/dashboard.html))
+> - **Track D `v4` Real-Time STEM Learning Player:** [`results/phase4/track_d_v4_learning_viz.html`](results/phase4/track_d_v4_learning_viz.html) (plus animated [`GIF`](results/phase4/figures/05_track_d_v4_realtime_learning.gif) and [`storyboard PNG`](results/phase4/figures/05_track_d_v4_realtime_learning.png))
 > - **Session Resume / Status:** Check [`tasks.md`](tasks.md) for complete phase history, empirical logs, and future-work roadmap.
 
 ---
@@ -96,15 +97,33 @@ All top `v3`/`v2` 3D candidates (`consensus_v3`, `consensus_v2`, `track_B_v2`, `
 
 ---
 
-## 5. Lessons Learned & Future Work
+## 5. Track D `v4`: Many-Body 3D Bond-Order Engine, Temp-Free Ablation & Real-Time Learning
 
-- **Structural inductive bias over black-box regression:** On sparse (`50`-frame), noisy (`0.04 Å` CRLB) STEM movies, analytical symmetry (`Track D`) and explicit latent geometry (`Track G`) strongly outperform generic GNN force matching (`Track C`).
-- **Pair-potential transferability gap (`Si-C3` vs `Si-C4`):** A single radial Morse law cannot simultaneously capture $sp^3$-like `Si-C3` buckling and planar 4-coordinated `Si-C4` bond contraction (`MD = 1.79 Å` vs STEM `1.646 Å`), nor soften angular barriers during planar umbrella transitions (`1.33 eV` vs EA `0.62 eV`). Upgrading `Track B`/`D`/`G` to fit learnable **many-body bond-order (Tersoff/ACE)** terms is the logical next frontier.
-- **Beam-driven non-equilibrium kinetics:** Incorporating explicit electron knock-on impulse distributions alongside thermal Langevin baths will replace effective $T_\text{eff}$ heuristics.
+Building directly on `Track D v3`, **`Track D v4`** ([`src/gffd/methods/eshelby_bondorder.py`](src/gffd/methods/eshelby_bondorder.py)) upgrades the single-motif pair model to a coordination-aware **Abell/Tersoff-Morse bond-order + fitted 3-body angular** engine (`sic_gamma_bo`, `si_lambda`, `si_cos0`, `sisi_r0`), fusing 6-fold Fourier alignment, 48-atom vmapped C-lattice dynamometer slopes, exact 3D $\text{Si-C}_3$ force projection/vertical equilibrium, and multi-motif geometry (`Si-C3`, `Si-C4`, `Si-C2`, `Si-Si`):
+
+| Dataset / Benchmark | `track_D_v3` (Pair) | **`track_D_v4` (Many-Body)** | **`track_D_v4_tfree` (Zero-$T$ Ablation)** | `consensus_v3` |
+| :--- | :---: | :---: | :---: | :---: |
+| **Digital Twin `r0` / `k` / `F_RMSE`** (`1.760 / 15.38`) | `1.820 / 10.65 / 0.727` | **`1.747 / 17.25 / 0.257`** *(2.8× cut!)* | **`1.750 / 17.52 / 0.341`** | `1.814 / 13.18 / 0.726` |
+| **Real STEM `r0(Z=3)` / `z_Si` (Å)** *(DFT `1.72–1.80 / 0.50–0.65`)* | `1.767 / 0.756` | **`1.766 / 0.602`** *(both in DFT!)* | **`1.771 / 0.607`** *(both in DFT!)* | `1.724 / 0.677` |
+| **Real STEM `k` / `De` / `r0(Z=4)`** | `19.47 / 3.20 fixed / —` | **`12.88 / 3.55 / 1.698 Å`** | **`12.99 / 3.57 / 1.697 Å`** | `21.66 / 3.64 / —` |
+| **Pillar 2 Forward MD `W1` (`35..49`, Å)** | `0.0914` | **`0.0820`** *(beats Cons v3!)* | **`0.0795`** *(best overall!)* | `0.1058` |
+| **OOD 4 Umbrella Barrier / `z_eq` (EA `0.619 / 0.573`)** | `1.819 eV / 0.859 Å` | **`1.100 eV / 0.764 Å`** | **`1.128 eV / 0.764 Å`** | `1.325 eV / 0.764 Å` |
+| **Real STEM Runtime (s) / Streaming (ms/frame)** | `0.400 s` | **`0.594–0.793 s` (`~38 ms/fr`)** | **`0.641–0.708 s`** | `38.62 s` *(65× slower)* |
+
+- **Strictly Temp-Free Consistency:** `v4_tfree` (zero $k_B T_{\text{eff}}$ anywhere, site-block bootstrap UQ) agrees with `v4` to within **`0.004 Å`** on `r0` and **`0.11 eV/Å²`** on `k`, confirming mechanical equilibrium drives accuracy.
+- **Interactive Real-Time STEM Visualisation:** Open [`results/phase4/track_d_v4_learning_viz.html`](results/phase4/track_d_v4_learning_viz.html) to scrub frames `1..35` live and inspect Eshelby displacements + evolving $U(r; Z)$ curves ([`05_track_d_v4_realtime_learning.gif`](results/phase4/figures/05_track_d_v4_realtime_learning.gif)).
 
 ---
 
-## 6. Repository Layout
+## 6. Lessons Learned & Future Work
+
+- **Structural inductive bias over black-box regression:** Fusing mechanical Eshelby equilibrium, exact 3D projection, and 48-atom vmapped dynamometer slopes (`Track D v4`, `~0.6–0.8 s`) outperforms neural GNN force matching (`Track C`, `20.5 s`) and cuts Digital Twin 3D Force RMSE nearly 3× vs `v3`/`Consensus v3`.
+- **Host C–C divacancy compliance (`Si-C4` residual):** Even when `Track D v4` infers $\gamma_{\text{bo}} = -0.092$ (`r0(Z=4) = 1.698 Å`), rigid host C–C springs around a graphene divacancy hold 3D MD `Si-C4` near `1.805 Å` vs STEM `1.646 Å`; future work should jointly parameterize **defect-ring C–C softening** alongside `Si–C`.
+- **Transition-state angular screening & beam physics:** Screening $\lambda_{\text{Si}}$ near planarity will lower the `Si-C3` umbrella barrier (`1.10 -> ~0.62 eV`), while Poisson-timed `100 kV` electron knock-on kicks + sparse 3D tilt/EELS data + CUDA `jaxlib` will break remaining `De`/`z_Si` and athermal $T_{\text{eff}}$ approximations.
+
+---
+
+## 7. Repository Layout
 
 ```text
 graphene_force_field_disco/
@@ -115,15 +134,15 @@ graphene_force_field_disco/
 ├── .agents/skills/                                 # Workspace-local domain & JAX skills
 ├── docs/                                           # Literature review & journal-style final_report.md
 ├── notebooks/graphene_force_field_discovery.ipynb  # Executed end-to-end walkthrough notebook
-├── src/gffd/                                       # Core library (JAX x64, tersoff_ea, validation, tracks)
-├── scripts/                                        # Reproducible phase entrypoints (01..04)
-├── results/                                        # Phase 1..4 JSON/CSV metrics, PNGs & HTML dashboards
-└── tests/                                          # pytest suite across Phases 1..4
+├── src/gffd/                                       # Core library (JAX x64, tersoff_ea, validation, eshelby_bondorder, viz)
+├── scripts/                                        # Reproducible phase entrypoints (01..05)
+├── results/                                        # Phase 1..4 JSON/CSV metrics, PNGs/GIF & HTML dashboards
+└── tests/                                          # pytest suite (36 tests across Phases 1..5)
 ```
 
 ---
 
-## 7. Environment & Reproduction
+## 8. Environment & Reproduction
 
 ```bash
 # 1. Install dependencies (CPU JAX + dev tools)
@@ -136,14 +155,16 @@ uv sync --extra dev
 uv run ruff check src tests scripts
 uv run pytest -v
 
-# 3. Run Phases 1–4 end-to-end
+# 3. Run Phases 1–4 + Track D v4 & real-time visualisations end-to-end
 MPLCONFIGDIR=/tmp/mpl uv run python scripts/01_phase1_audit_and_refine.py
 MPLCONFIGDIR=/tmp/mpl uv run python scripts/02_phase2_breadth_first.py
 MPLCONFIGDIR=/tmp/mpl uv run python scripts/03_phase3_refinement.py
 MPLCONFIGDIR=/tmp/mpl uv run python scripts/04_phase4_validation.py
+MPLCONFIGDIR=/tmp/mpl uv run python scripts/05_track_d_v4_and_viz.py
 
 # 4. Explore outputs
-# - Journal report:       docs/final_report.md
-# - Walkthrough notebook: notebooks/graphene_force_field_discovery.ipynb
-# - Interactive HTML:     results/phase4/dashboard.html (zero external CDN dependencies)
+# - Journal report:          docs/final_report.md
+# - Walkthrough notebook:    notebooks/graphene_force_field_discovery.ipynb
+# - Interactive HTML (4+3):  results/phase4/dashboard.html
+# - Real-Time Learning Viz:  results/phase4/track_d_v4_learning_viz.html
 ```

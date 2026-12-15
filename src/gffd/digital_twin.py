@@ -33,6 +33,8 @@ class DigitalTwinParams:
     sic_r_off: float = 2.45
     si_lambda: float = 2.00
     si_cos0: float = -0.39  # ~113 deg pyramidal preference matching DFT Si-C3 buckling
+    sic_gamma_bo: float = 0.0  # 0.0 preserves exact Morse pair (b_ij = exp(-gamma*(Z-3)) == 1)
+    si_c4_angular_scale: float = 1.0  # 1.0 preserves uniform Si angular weight across Z
 
     # Si-Si Morse
     sisi_r0: float = 2.350
@@ -61,10 +63,10 @@ def _smooth_cutoff(r: jax.Array, r_on: float, r_off: float) -> jax.Array:
     return 0.5 * (1.0 + jnp.cos(jnp.pi * u))
 
 
-def _morse_potential(r: jax.Array, r0: float, de: float, alpha: float) -> jax.Array:
-    """Shifted Morse energy U(r) with minimum -De at r = r0."""
+def _bond_order_morse_potential(r: jax.Array, r0: jax.Array, de: jax.Array, alpha: jax.Array, b_ij: jax.Array) -> jax.Array:
+    """Abell/Tersoff-Morse energy U(r; b_ij); identical to `_morse_potential` when b_ij == 1."""
     exp_term = jnp.exp(-alpha * (r - r0))
-    return de * (1.0 - exp_term) ** 2 - de
+    return de * (exp_term ** 2 - 2.0 * b_ij * exp_term)
 
 
 def compute_3d_energy(
@@ -94,7 +96,11 @@ def compute_3d_energy(
     r_off = jnp.where(is_cc, params.cc_r_off, jnp.where(is_sic, params.sic_r_off, params.sisi_r_off))
 
     fc = jnp.where(eye, 0.0, _smooth_cutoff(r, r_on, r_off))
-    e_pair_mat = fc * _morse_potential(r, r0, de, alpha)
+    # Smooth C-neighbor coordination on each atom for Z-dependent Si-C bond order
+    z_eff = jnp.sum(jnp.where((~eye) & (sp_j == 0), fc, 0.0), axis=1)
+    z_si_pair = jnp.where(sp_i == 1, z_eff[:, None], z_eff[None, :])
+    b_ij = jnp.where(is_sic, jnp.exp(-params.sic_gamma_bo * (z_si_pair - 3.0)), 1.0)
+    e_pair_mat = fc * _bond_order_morse_potential(r, r0, de, alpha, b_ij)
     e_pair = 0.5 * jnp.sum(e_pair_mat)
 
     # 3-body Stillinger-Weber angular term centered on atom i: sum_{j != k}
@@ -104,7 +110,8 @@ def compute_3d_energy(
     cos_ijk = jnp.einsum("ijd,ikd->ijk", u_vec, u_vec)  # (N, N, N)
     mask_jk = (~eye[:, :, None]) & (~eye[:, None, :]) & (~jnp.eye(n, dtype=bool)[None, :, :])
 
-    lam_i = jnp.where(species == 0, params.cc_lambda, params.si_lambda)[:, None, None]
+    w_si_ang = params.si_c4_angular_scale + (1.0 - params.si_c4_angular_scale) * jax.nn.sigmoid((3.5 - z_eff) / 0.12)
+    lam_i = jnp.where(species == 0, params.cc_lambda, params.si_lambda * w_si_ang)[:, None, None]
     cos0_i = jnp.where(species == 0, params.cc_cos0, params.si_cos0)[:, None, None]
     w_ijk = fc[:, :, None] * fc[:, None, :]
     e_3body_all = jnp.where(mask_jk, lam_i * w_ijk * (cos_ijk - cos0_i) ** 2, 0.0)
@@ -153,7 +160,10 @@ def compute_3d_energy_nbr(
     r_off = jnp.where(is_cc, params.cc_r_off, jnp.where(is_sic, params.sic_r_off, params.sisi_r_off))
 
     fc = jnp.where(nbr_mask, _smooth_cutoff(r, r_on, r_off), 0.0)
-    e_pair = 0.5 * jnp.sum(fc * _morse_potential(r, r0, de, alpha))
+    z_eff = jnp.sum(jnp.where(nbr_mask & (sp_j == 0), fc, 0.0), axis=1)
+    z_si_pair = jnp.where(sp_i == 1, z_eff[:, None], z_eff[nbr_idx])
+    b_ij = jnp.where(is_sic, jnp.exp(-params.sic_gamma_bo * (z_si_pair - 3.0)), 1.0)
+    e_pair = 0.5 * jnp.sum(fc * _bond_order_morse_potential(r, r0, de, alpha, b_ij))
 
     u_vec = jnp.where(nbr_mask[:, :, None], diff / jnp.maximum(r[:, :, None], 1e-12), 0.0)
     cos_ijk = jnp.einsum("ijd,ikd->ijk", u_vec, u_vec)  # (N, K, K)
@@ -161,7 +171,8 @@ def compute_3d_energy_nbr(
     not_same_nbr = ~jnp.eye(k_max, dtype=bool)[None, :, :]
     mask_jk = nbr_mask[:, :, None] & nbr_mask[:, None, :] & not_same_nbr
 
-    lam_i = jnp.where(species == 0, params.cc_lambda, params.si_lambda)[:, None, None]
+    w_si_ang = params.si_c4_angular_scale + (1.0 - params.si_c4_angular_scale) * jax.nn.sigmoid((3.5 - z_eff) / 0.12)
+    lam_i = jnp.where(species == 0, params.cc_lambda, params.si_lambda * w_si_ang)[:, None, None]
     cos0_i = jnp.where(species == 0, params.cc_cos0, params.si_cos0)[:, None, None]
     w_ijk = fc[:, :, None] * fc[:, None, :]
     e_3body = 0.5 * jnp.sum(jnp.where(mask_jk, lam_i * w_ijk * (cos_ijk - cos0_i) ** 2, 0.0))
@@ -407,7 +418,9 @@ def generate_digital_twin_benchmark(
 
     # Ground-truth analytical curves on r = 1.0..3.5 A
     r_grid = np.linspace(1.0, 3.5, 251)
-    u_sic_true = np.asarray(_morse_potential(jnp.asarray(r_grid), params.sic_r0, params.sic_de, params.sic_alpha))
+    u_sic_true = np.asarray(
+        _bond_order_morse_potential(jnp.asarray(r_grid), params.sic_r0, params.sic_de, params.sic_alpha, 1.0)
+    )
     f_sic_true = np.asarray(
         -2.0
         * params.sic_de
@@ -415,7 +428,9 @@ def generate_digital_twin_benchmark(
         * (1.0 - np.exp(-params.sic_alpha * (r_grid - params.sic_r0)))
         * np.exp(-params.sic_alpha * (r_grid - params.sic_r0))
     )
-    u_cc_true = np.asarray(_morse_potential(jnp.asarray(r_grid), params.cc_r0, params.cc_de, params.cc_alpha))
+    u_cc_true = np.asarray(
+        _bond_order_morse_potential(jnp.asarray(r_grid), params.cc_r0, params.cc_de, params.cc_alpha, 1.0)
+    )
     f_cc_true = np.asarray(
         -2.0
         * params.cc_de

@@ -53,11 +53,12 @@
 - [x] **Pillar 4 (4 Out-of-Domain Generalization Stress Tests):** Evaluate OOD 1 (Uniaxial Tensile `0–24%`), OOD 2 (Thermal Shock `300–3500 K` Lindemann), OOD 3 (Unseen Defects `Si-C4 / Si-C2 / Si-Si`), and OOD 4 (`Si-C3` Pyramidal Umbrella Inversion Double-Well along `z_rel`)
 - [x] Generate Phase 4 figures (`results/phase4/figures/01..04*.png`), integrated HTML dashboard (`results/phase4/dashboard.html`), and unit/physics tests (`tests/test_phase4_validation.py`)
 
-### Phase 5 — Final Report, Publication Figures, Executed Notebook & Future Roadmap
+### Phase 5 — Final Report, Publication Figures, Track D v4 Many-Body Extension & Executed Notebook
 - [x] Write journal-style final report (`docs/final_report.md`) with Mermaid architecture/physics diagrams, embedded Phase 1/3/4 figures, complete mechanistic + Pareto + OOD synthesis, and verified references
+- [x] Implement **Track D `v4`** many-body bond-order + fitted 3-body angular + exact 3D force projection engine (`src/gffd/methods/eshelby_bondorder.py`, extended `DigitalTwinParams`), **strictly zero-$k_B T$ ablation (`track_D_v4_tfree`)**, and **real-time streaming visualisations** (`src/gffd/viz_track_d_v4.py`, `scripts/05_track_d_v4_and_viz.py`, `results/phase4/track_d_v4_learning_viz.html`, storyboard PNG & animated GIF) + tests (`tests/test_track_d_v4.py`)
 - [x] Create & execute accompanying walkthrough Jupyter notebook (`notebooks/graphene_force_field_discovery.ipynb`) end-to-end via `nbconvert --execute`
-- [x] Update `README.md` and `tasks.md` with Phase 4–5 results and **Lessons Learned & Future Work** roadmap
-- [x] Pass full `uv run ruff check src tests scripts` and `uv run pytest -v` before committing Phases 4 & 5
+- [x] Update `README.md` and `tasks.md` with Track D `v4` & Phase 4–5 results and **Lessons Learned & Future Work** roadmap
+- [x] Pass full `uv run ruff check src tests scripts` and `uv run pytest -v` (`36/36` tests) before committing
 
 ---
 
@@ -149,11 +150,14 @@
   - *OOD 2 Thermal Shock (`300–3500 K`):* All 6 remain intact (`< 0.15`); `consensus_v3` shows tightest bond cohesion (`Lindemann = 0.018 -> 0.062`) vs `track_A_v3_2d` (`0.030 -> 0.095`).
   - *OOD 3 Unseen Defects:* `Si-C4` relaxes planar (`z = 0.000 Å`, `1.81–1.84 Å`); under-coordinated `Si-C2` collapses to `1.523 Å` under `track_A_v3_2d` while `track_D_v3` (`1.740 Å`) & `consensus_v3` (`1.698 Å`) remain physical.
   - *OOD 4 Umbrella Inversion (`z_rel` symmetric to `0.00e+00 eV`):* `erhart_albe = 0.619 eV @ 0.573 Å`, `consensus_v2 = 0.949 eV @ 0.668 Å`, `consensus_v3 = 1.325 eV @ 0.764 Å`, vs `track_A_v3_2d = 0.047 eV @ 0.286 Å` (barrierless collapse).
+- **Track D `v4` Many-Body Bond-Order & Strictly Temp-Free Ablation (`results/phase4/track_d_v4_summary.json`):**
+  - *Digital Twin:* **`track_D_v4`** (`0.26–0.42 s`, `r0 = 1.747 Å`, `k = 17.25 eV/Å²` [`12.2%` err], **`tw_F_RMSE = 0.257 eV/Å`**) & **`track_D_v4_tfree`** (`0.49–0.56 s`, `r0 = 1.750 Å`, `k = 17.52`, **`tw_F_RMSE = 0.341 eV/Å`**) cut Force RMSE nearly **3×** vs `v3` (`0.727 eV/Å`) & `consensus_v3` (`0.726 eV/Å`).
+  - *Real STEM & Validation:* `v4` (`0.59–0.79 s`, `r0 = 1.766 Å`, `k = 12.88 eV/Å²`, `De = 3.545 eV`, `z = 0.602 Å`, `gamma_bo = -0.092 -> r0_SiC4 = 1.698 Å`) & `v4_tfree` (`0.64–0.71 s`, `r0 = 1.771 Å`, `k = 12.99`, `De = 3.569`, `z = 0.607 Å`) satisfy all DFT windows, achieve best Pillar 2 forward-MD (`W1 = 0.0820 / 0.0795 Å`), halve OOD 4 umbrella overshoot (`1.819 -> 1.100 eV`), and stream at **`~38 ms/frame`** across Frames `1..35`.
 
 ---
 
 ## Future Work & Lessons Learned
-1. **Coordination-Dependent Many-Body Potentials (Beyond Radial Morse):** Pillar 2 (`Si-C4 MD = 1.79 Å` vs STEM `1.646 Å`) and OOD 4 (`Consensus v3 = 1.33 eV` vs Erhart–Albe `0.62 eV`) highlight the core limit of a single shared radial pair potential across $sp^2$, $sp^3$-like `Si-C3`, and $sp^2d$ `Si-C4`. Extending `Track D` & `Track G` to optimize explicit analytical Tersoff or equivariant ACE bond-order parameters is the highest-impact next step.
-2. **Beam-Induced Impulsive Excitation vs Thermal $T_\text{eff}$:** Replacing uniform thermal Langevin thermostats in `Track B` / forward MD with Poisson-timed knock-on impulse kicks (parameterized by $T_{\max}^{\text{C}} \approx 19.9\,\text{eV}$, $T_{\max}^{\text{Si}} \approx 8.5\,\text{eV}$ at `100 kV`) will better match heavy-tail STEM excursions.
-3. **3D Tilt / EELS Constraints:** Even a sparse two-angle STEM tilt pair or core-loss EELS hybridization fraction would directly break remaining `z_Si` vs `De` degeneracy.
-4. **GPU Hardware Support:** Installing CUDA-enabled `jaxlib` (`uv sync --extra dev --extra cuda` with active NVIDIA driver) will unlock `RTX 4070m` speedups on larger multi-thousand-atom supercells and neural equivariant potentials.
+1. **Defect-Ring Host C–C Bond-Order Relaxation (`Si-C4` Divacancy Transferability):** Although `Track D v4` discovers `r0(Z=4) = 1.698 Å` (`gamma_bo = -0.092`), fixed pristine `C–C` ring springs in `DigitalTwinParams` pull the 4 divacancy C neighbors outward toward `~1.805 Å` vs STEM `1.646 Å`. Jointly calibrating local defect-ring `C–C` softening alongside `Si–C` bond order is the clearest remaining physical upgrade.
+2. **Planarity-Screened Angular Penalties (`OOD 4`):** Fitting global $(\lambda_{\text{Si}}, \cos\theta_0)$ cut the umbrella barrier from `1.82 -> 1.10 eV`; screening $\lambda_{\text{Si}}$ as $Z$/planarity changes (like Tersoff $b_{ijk}$) will bring the barrier cleanly down toward Erhart–Albe (`0.62 eV`).
+3. **Beam-Induced Impulsive Excitation vs Thermal $T_\text{eff}$:** Replacing uniform thermal Langevin thermostats in `Track B` / forward MD with Poisson-timed knock-on impulse kicks (parameterized by $T_{\max}^{\text{C}} \approx 19.9\,\text{eV}$, $T_{\max}^{\text{Si}} \approx 8.5\,\text{eV}$ at `100 kV`) will better match heavy-tail STEM excursions.
+4. **3D Tilt / EELS & GPU Hardware Support:** Sparse two-angle STEM tilt / core-loss EELS $sp^2/sp^3$ constraints will directly pin `De` vs `z_Si`, and installing CUDA-enabled `jaxlib` (`uv sync --extra dev --extra cuda` with active NVIDIA driver) will unlock `RTX 4070m` speedups on larger supercells and equivariant ACE/MLIP models.

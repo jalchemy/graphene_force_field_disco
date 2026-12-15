@@ -229,22 +229,64 @@ Key physical findings across the OOD battery:
 
 ---
 
-## 5. Discussion: Pareto Efficiency, Limitations & Future Work
+## 5. Track D `v4`: Fast Multi-Body 3D Bond-Order Extension, Temp-Free Ablation & Real-Time Discovery
 
-Viewing Phases 1–4 as a whole yields three concrete methodological lessons:
+Because `Track D v3` emerged as the single-track Pareto leader (`0.395 s` runtime, closest match to Erhart–Albe), we analyzed its structural limitations—pair-only Morse energy, hardcoded $D_e = 3.20\,\text{eV}$, heuristic continuum $k_{\text{Si–C}}$, missing $\cos\phi$ 3D force projection, and single-motif ($\text{Si-C}_3$) filtering—and engineered **`Track D v4`** ([`src/gffd/methods/eshelby_bondorder.py`](../src/gffd/methods/eshelby_bondorder.py)) together with a **strictly temperature-free ablation** (`track_D_v4_tfree`).
 
-1. **Structural Inductive Bias Beats Brute-Force ML under Microscopy Noise:** With only 50 STEM frames and $\sim 0.04\,\text{\AA}$ localization jitter, black-box force-matching neural networks (`Track C`) struggle to extract clean curvature from noisy 2D finite differences (`20.5 s`, off Pareto frontier). By contrast, exploiting exact local mechanical symmetry (`Track D v3`, `0.395 s`) or explicit 3D latent geometry (`Track G v3`, `0.723 s`) unlocks Pareto-superior accuracy in under one second.
-2. **Bayesian Triangulation Needs Strict Dimensional Segregation & Honest DAG Accounting:** Pooling all models blindly blends foreshortened 2D estimators (`~1.59 Å`) with 3D estimators (`~1.75 Å`). Segregating 2D monitors from 3D models and weighting by inverse curve precision allows `Consensus v3` to sit inside all three DFT parameter intervals simultaneously (`r0 = 1.724 Å`, `k = 21.66 eV/Å²`, `De = 3.64 eV`). At the same time, benchmark transparency demands reporting both aggregation time (`0.012 s`) and cumulative DAG pipeline cost (`38.62 s`).
-3. **Key Physical Limitations & Next Steps:**
-   - **Radial Pair Approximation vs Many-Body Bond Order:** Our discovered Morse pair potentials share one radial `(r0, De, alpha)` across all coordination numbers, explaining why `Si-C4` (`MD ~ 1.79 Å` vs STEM `1.646 Å`) and `Si-C3` inversion barriers (`1.33 eV` vs Erhart–Albe `0.62 eV`, which softens angular penalties at planar transition states) cannot both be exact simultaneously. Extending `Track D`/`Track G` to parameterize analytical Tersoff/Stillinger–Weber or ACE/NequIP many-body bond-order terms is the single highest-value next upgrade.
-   - **Athermal Electron-Beam Excitation:** Beam knock-on momentum transfers produce non-Boltzmann local impulses rather than an equilibrium canonical ensemble at fixed $T_\text{eff}$. Coupling stochastic impulsive beam kicks into `Track B` forward rollouts will tighten `W1` on real STEM (`~0.09–0.11 Å`).
-   - **Direct 3D Tomography / 4D-STEM Constraints:** Incorporating even sparse sample-tilt angles or core-loss EELS $sp^2/sp^3$ hybridization ratios would resolve remaining degeneracy between `z_Si` (`0.68–0.79 Å`) and `De` (`3.2–3.7 eV`).
+### 5.1 Many-Body Physics & Sub-Second Algorithmic Upgrades
+1. **Coordination-Aware Abell/Tersoff-Morse + Fitted Angular Term:** Upgraded `DigitalTwinParams` & the 3D JAX energy engine ([`src/gffd/digital_twin.py`](../src/gffd/digital_twin.py)) so `Si–C` bonding incorporates smooth local C-coordination $Z_{\text{eff}}$ via $b_{ij} = \exp\!\big(-\gamma_{\text{bo}}(Z_{\text{Si}} - 3)\big)$, giving coordination-resolved wells $U(r; Z)$ while fitting $(\lambda_{\text{Si}}, \cos\theta_0)$ and `Si–Si` equilibrium directly rather than hardcoding defaults.
+2. **Exact 3D Force Projection & Vertical Balance:** Replaces linear 2D `r0 = R1 + F_K / k` extrapolation with exact JAX `jax.grad` radial and vertical forces on a 4-atom $\text{Si-C}_3$ pyramid ($F_r(R_1, z_0) = F_K^{(3)}$ and $F_z(R_1, z_0) = 0$).
+3. **Cross-Track Fusion at `< 0.8 s` Runtime:**
+   - Replaced the 30-angle lattice scan with a closed-form **6-fold Fourier orientation estimator** (`~6×` faster alignment).
+   - Computed **Track C** C-lattice dynamometer forces on **fixed-shape 48-atom local patches via a single `jax.vmap` pass**, eliminating full-sheet JIT recompilation and extracting noise-deattenuated stiffness $k_4^{\text{dyn}}$ directly from planar `Si-C4` neighbors.
+   - Incorporated **Track G / Track A** CRLB-deconvolved multi-motif latent-$z$ bond likelihood (`v4`) alongside **Track D** divacancy (`Si-C4`), edge (`Si-C2`), and `Si–Si` geometry—while running a parallel **strictly temperature-free ablation (`v4_tfree`)** with zero $k_\text{B}T_\text{eff}$ anywhere and site-block bootstrap uncertainties.
 
-*(Interactive exploration of all 46 runs, v1/v2/v3 residuals, and Phase 4 diagnostics is available in [`results/phase4/dashboard.html`](../results/phase4/dashboard.html), and a step-by-step executable walkthrough accompanies this report in [`notebooks/graphene_force_field_discovery.ipynb`](../notebooks/graphene_force_field_discovery.ipynb).)*
+### 5.2 Quantitative Comparison (`v3` vs `v4` vs `v4_tfree` vs `Consensus v3`)
+
+| Dataset / Metric | `track_D_v3` (Pair) | **`track_D_v4` (Many-Body)** | **`track_D_v4_tfree` (Zero-$T$)** | `consensus_v3` | `erhart_albe` (`Z=3` Ref) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Digital Twin `r0` (Å)** *(Truth: 1.760)* | 1.820 (`±0.018`) | **1.747 (`±0.016`)** | **1.750 (`±0.027`)** | 1.814 (`±0.022`) | — |
+| **Digital Twin `k` (eV/Å²)** *(Truth: 15.38)* | 10.65 (`30.7%` err) | **17.25 (`12.2%` err)** | **17.52 (`13.9%` err)** | 13.18 (`14.3%` err) | — |
+| **Digital Twin 3D Force RMSE (eV/Å)** | 0.727 | **0.257** *(2.8× cut!)* | **0.341** | 0.726 | — |
+| **Real STEM `r0(Z=3)` (Å)** *(DFT: 1.72–1.80)* | 1.767 (`±0.075`) | **1.766 (`±0.016`)** | **1.771 (`±0.061`)** | 1.724 (`±0.048`) | 1.750 |
+| **Real STEM `k` (eV/Å² / N/m)** *(DFT: 10–22)* | 19.47 / 312.0 | **12.88 / 206.3** (`±1.68`) | **12.99 / 208.1** (`±0.97`) | 21.66 / 347.0 | 22.55 / 361.3 |
+| **Real STEM `De` (eV)** *(DFT: 3.0–4.2)* | 3.200 *(fixed)* | **3.545** *(inferred)* | **3.569** *(inferred)* | 3.635 | 3.810 |
+| **Real STEM Buckling `z_Si` (Å)** *(DFT: 0.50–0.65)* | 0.756 | **0.602** *(in DFT!)* | **0.607** *(in DFT!)* | 0.677 | 0.522 |
+| **Real STEM `r0(Z=4)` via $\gamma_\text{bo}$ (Å)** | — ($\gamma_\text{bo}=0$) | **1.698** ($\gamma_\text{bo}=-0.092$) | **1.697** ($\gamma_\text{bo}=-0.099$) | — | — |
+| **Held-Out STEM `W1` Analytic / 3D MD (Å)** | 0.1067 / 0.0914 | **0.0994 / 0.0820** | **0.1004 / 0.0795** | 0.1068 / 0.1058 | — |
+| **OOD 4 Umbrella Barrier / `z_eq` (eV / Å)** | 1.819 / 0.859 | **1.100 / 0.764** | **1.128 / 0.764** | 1.325 / 0.764 | 0.619 / 0.573 |
+| **Warm Pipeline Runtime on Real STEM (s)** | `0.400`–`0.579` | **`0.594`–`0.793`** | **`0.641`–`0.708`** | `38.62` *(65× slower)* | — |
+
+Three decisive outcomes emerge from [`results/phase4/track_d_v4_summary.json`](../results/phase4/track_d_v4_summary.json):
+1. **Temperature-Free Validation Consistency:** `track_D_v4` and `track_D_v4_tfree` (zero $k_\text{B}T_\text{eff}$) agree to within `0.004 Å` on `r0`, `0.11 eV/Å²` on `k`, `0.024 eV` on `De`, and `0.005 Å` on `z_Si`—proving empirically that `Track D v4`'s accuracy comes from mechanical equilibrium and 3D geometry rather than thermal ensemble heuristics.
+2. **State-of-the-Art Digital Twin & Forward MD Accuracy:** On Digital Twin blind recovery, `Track D v4` slashes 3D Force RMSE nearly **3×** (`0.727 -> 0.257 eV/Å`, beating even `Consensus v3`'s `0.726 eV/Å`) and `k` error (`30.7% -> 12.2%`), while in Pillar 2 forward 3D MD against held-out STEM frames `35..49`, `v4` (`W1 = 0.0820 Å`) and `v4_tfree` (`W1 = 0.0795 Å`) outperform all earlier models (`track_D_v3 = 0.0914 Å`, `track_B_v2 = 0.0919 Å`, `consensus_v3 = 0.1058 Å`).
+3. **Real-Time Frame-by-Frame Discovery (`~38 ms/frame`):** Evaluating progressive prefixes across STEM frames `1 -> 35` stabilizes `r0`, `k`, `De`, and coordination split $\gamma_\text{bo}$ at **`~37–40 ms` per incremental frame update**, establishing a practical pathway toward online force-field calibration during live electron-microscopy acquisitions.
+
+![Track D v4 Real-Time STEM Learning](../results/phase4/figures/05_track_d_v4_realtime_learning.png)
+
+![Track D v4 Many-Body Validation & Ablation](../results/phase4/figures/06_track_d_v4_manybody_validation.png)
+
+*(Explore the interactive frame-by-frame learning player in [`results/phase4/track_d_v4_learning_viz.html`](../results/phase4/track_d_v4_learning_viz.html) and animated GIF [`results/phase4/figures/05_track_d_v4_realtime_learning.gif`](../results/phase4/figures/05_track_d_v4_realtime_learning.gif).)*
 
 ---
 
-## 6. References
+## 6. Discussion: Pareto Efficiency, Limitations & Future Work
+
+Viewing Phases 1–5 as a whole yields three concrete methodological lessons and clear next targets:
+
+1. **Structural Inductive Bias Beats Brute-Force ML under Microscopy Noise:** With only 50 STEM frames and $\sim 0.04\,\text{\AA}$ localization jitter, black-box force-matching neural networks (`Track C`) struggle to extract clean curvature from noisy 2D finite differences (`20.5 s`, off Pareto frontier). By contrast, fusing local mechanical equilibrium (`Track D`) with exact 3D projection, 48-atom vmapped patch dynamometer slopes, and Abell-Morse bond order (`Track D v4`) achieves both top-tier physical fidelity and sub-second runtime (`0.59–0.79 s`, `38 ms` incremental streaming updates).
+2. **Bayesian Triangulation Needs Strict Dimensional Segregation & Honest DAG Accounting:** Pooling all models blindly blends foreshortened 2D estimators (`~1.59 Å`) with 3D estimators (`~1.75 Å`). Segregating 2D monitors from 3D models and reporting both aggregation (`0.012 s`) and cumulative DAG runtime (`38.62 s`) prevents misleading Pareto claims.
+3. **Remaining Physical Limitations & Concrete Future Upgrades:**
+   - **Host C–C Divacancy Lattice Compliance (`Si-C4` Residual):** Even though `Track D v4` infers $\gamma_\text{bo} = -0.092$ (`r0(Z=4) = 1.698 Å`), forward 3D MD still equilibrates `Si-C4` around `1.805 Å` vs held-out STEM `1.646 Å`. Why? Because the four stiff C–C perimeter bonds around a divacancy keep the host graphene cavity near `~1.94 Å` under fixed `DigitalTwinParams` C–C parameters! Future work should jointly calibrate **defect-ring C–C softening / coordination-dependent C bond order** rather than treating all graphene C–C pairs as rigid pristine springs.
+   - **Transition-State Angular Softening (`OOD 4`):** Fitting $(\lambda_\text{Si}, \cos\theta_0)$ lowered the `Si-C3` umbrella inversion barrier from `1.819 eV` (`v3`) to `1.100 eV` (`v4`), closer to Erhart–Albe (`0.619 eV`). Matching `0.62 eV` cleanly requires making $\lambda_\text{Si}$ decay smoothly with planarity / bond order (as in Tersoff $b_{ijk}$ angular screening) rather than a single global constant $\lambda_\text{Si}$.
+   - **Athermal Electron-Beam Excitation:** Replacing canonical Langevin baths in forward MD with Poisson-timed impulsive momentum transfers ($T_{\max}^{\text{C}} \approx 19.9\,\text{eV}$, $T_{\max}^{\text{Si}} \approx 8.5\,\text{eV}$ at `100 kV`) will better reproduce heavy-tail bond excursions.
+   - **Direct 3D Tilt / EELS & GPU Acceleration:** Coupling sparse STEM tilt pairs or core-loss EELS $sp^2/sp^3$ ratios will pin $z_\text{Si}$ without priors, and enabling CUDA `jaxlib` (`uv sync --extra dev --extra cuda`) will extend real-time streaming to >10,000-atom frames and neural equivariant ACE/NequIP surrogates.
+
+*(Interactive exploration of all runs, residuals, and Phase 4 diagnostics is available in [`results/phase4/dashboard.html`](../results/phase4/dashboard.html) and [`results/phase4/track_d_v4_learning_viz.html`](../results/phase4/track_d_v4_learning_viz.html), and a step-by-step executable walkthrough accompanies this report in [`notebooks/graphene_force_field_discovery.ipynb`](../notebooks/graphene_force_field_discovery.ipynb).)*
+
+---
+
+## 7. References
 
 1. **Erhart, P. & Albe, K.** (2005). "Analytical potential for atomistic simulations of silicon, carbon, and silicon carbide." *Physical Review B*, 71, 035211 (`SiC-II` parameterization). DOI: [`10.1103/physrevb.71.035211`](https://doi.org/10.1103/physrevb.71.035211).
 2. **Zhou et al.** (2012). *Physical Review Letters*, 109, 206803. DOI: [`10.1103/physrevlett.109.206803`](https://doi.org/10.1103/physrevlett.109.206803).
