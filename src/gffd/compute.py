@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 import jax
 
 # Exact SI / atomic unit conversion constants

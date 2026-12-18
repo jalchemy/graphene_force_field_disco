@@ -16,20 +16,24 @@ from gffd.methods.base import morse_f, morse_u
 
 MODEL_COLORS = {
     "erhart_albe": "#111827",
-    "consensus_v3": "#DC2626",
-    "consensus_v2": "#2563EB",
+    "track_D_v4": "#DC2626",
+    "track_D_v4_tfree": "#D97706",
+    "consensus_v3": "#2563EB",
+    "consensus_v2": "#60A5FA",
     "track_B_v2": "#0D9488",
-    "track_D_v3": "#D97706",
+    "track_D_v3": "#94A3B8",
     "track_G_v3": "#7C3AED",
-    "track_A_v3_2d": "#64748B",
+    "track_A_v3_2d": "#475569",
 }
 
 MODEL_LABELS = {
     "erhart_albe": "Erhart-Albe Tersoff",
+    "track_D_v4": "EBD (Track D v4)",
+    "track_D_v4_tfree": "EBD-TFree (Track D v4)",
     "consensus_v3": "Consensus v3 (3D)",
     "consensus_v2": "Consensus v2 (3D)",
     "track_B_v2": "Track B v2 (3D IBI)",
-    "track_D_v3": "Track D v3 (Dipole)",
+    "track_D_v3": "Track D v3 (Pair Dipole)",
     "track_G_v3": "Track G v3 (Latent3D)",
     "track_A_v3_2d": "Track A v3 (2D Contrast)",
 }
@@ -53,18 +57,19 @@ def plot_methods_architecture_and_triangulation(
     ea_ref: dict[str, Any],
     dft_refs: dict[str, Any],
     out_path: Path,
+    v4_records: list[dict[str, Any]] | None = None,
 ) -> None:
     """Figure 1: Cross-paradigm triangulation, 3D vs 2D buckling projection, and Pareto frontier."""
     _style()
-    fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.9))
+    fig, axes = plt.subplots(1, 3, figsize=(15.5, 5.1))
 
-    # Panel A: 3D deprojected vs 2D projected equilibrium bond lengths across v3 + Consensus + DFT/EA
+    # Panel A: 3D deprojected vs 2D projected equilibrium bond lengths across v3 + Consensus + EBD
     ax = axes[0]
     latest = [
         r
         for r in stem_records
         if r["variant"] in ("v3", "consensus", "consensus_v3")
-    ]
+    ] + (v4_records or [])
     order_keys = [
         ("track_A", "v3"),
         ("track_E", "v3"),
@@ -75,19 +80,29 @@ def plot_methods_architecture_and_triangulation(
         ("track_B", "v3"),
         ("consensus_3d", "consensus"),
         ("consensus_3d", "consensus_v3"),
+        ("track_D", "v4"),
+        ("track_D", "v4_tfree"),
     ]
     rec_map = {(r["track_id"], r["variant"]): r for r in latest}
-    y_pos, vals, errs, colors, lbls = [], [], [], [], []
+    y_pos, vals, errs, colors, lbls, used_keys = [], [], [], [], [], []
     for tid, var in order_keys:
         if (tid, var) not in rec_map:
             continue
         r = rec_map[(tid, var)]
+        used_keys.append((tid, var))
         y_pos.append(len(y_pos))
         vals.append(float(r["r0_sic_A"]))
         errs.append(float(r.get("r0_sic_err_A") or 0.0))
-        colors.append("#64748B" if not r["is_3d_deprojected"] else ("#DC2626" if "v3" in var and tid == "consensus_3d" else "#2563EB"))
-        name_tag = f"{tid.replace('track_', '').replace('consensus_3d', 'Cons')} ({var.replace('consensus_v3', 'v3').replace('consensus', 'v2')}, {'3D' if r['is_3d_deprojected'] else '2D'})"
-        lbls.append(name_tag)
+        if tid == "track_D" and var == "v4":
+            colors.append("#DC2626")
+            lbls.append("EBD (v4, 3D)")
+        elif tid == "track_D" and var == "v4_tfree":
+            colors.append("#D97706")
+            lbls.append("EBD-TFree (v4, 3D)")
+        else:
+            colors.append("#64748B" if not r["is_3d_deprojected"] else "#2563EB")
+            name_tag = f"{tid.replace('track_', '').replace('consensus_3d', 'Cons')} ({var.replace('consensus_v3', 'v3').replace('consensus', 'v2')}, {'3D' if r['is_3d_deprojected'] else '2D'})"
+            lbls.append(name_tag)
 
     ax.axvspan(dft_refs["sic3_r0_2d_proj_range_A"][0], dft_refs["sic3_r0_2d_proj_range_A"][1], color="#94A3B8", alpha=0.16, label="2D Proj STEM Band")
     ax.axvspan(dft_refs["sic3_r0_3d_range_A"][0], dft_refs["sic3_r0_3d_range_A"][1], color="#10B981", alpha=0.15, label="DFT 3D r0 (1.72-1.80 A)")
@@ -96,7 +111,7 @@ def plot_methods_architecture_and_triangulation(
     for yp, xv, c in zip(y_pos, vals, colors, strict=True):
         ax.plot([xv], [yp], "o", color=c, ms=7.5)
     ax.set_yticks(y_pos)
-    ax.set_yticklabels(lbls, fontsize=8.5)
+    ax.set_yticklabels(lbls, fontsize=8.3)
     ax.set_xlim(1.48, 1.88)
     ax.set_ylim(-0.6, len(y_pos) + 1.8)
     ax.set_xlabel("Equilibrium Si-C Bond Length r0 (A)")
@@ -105,14 +120,14 @@ def plot_methods_architecture_and_triangulation(
 
     # Panel B: Temperature-free vs thermal stiffness triangulation (eV/A^2)
     ax = axes[1]
-    k_vals = [float(rec_map[(tid, var)]["k_sic_eV_A2"]) for tid, var in order_keys if (tid, var) in rec_map]
-    k_errs = [float(rec_map[(tid, var)].get("k_sic_err_eV_A2") or 0.0) for tid, var in order_keys if (tid, var) in rec_map]
+    k_vals = [float(rec_map[k]["k_sic_eV_A2"]) for k in used_keys]
+    k_errs = [float(rec_map[k].get("k_sic_err_eV_A2") or 0.0) for k in used_keys]
     ax.axvspan(dft_refs["sic3_k_range_eV_A2"][0], dft_refs["sic3_k_range_eV_A2"][1], color="#10B981", alpha=0.15, label="DFT Stiffness Range")
     ax.axvline(ea_ref["k_sic3_effective_eV_A2"], color="#111827", ls="--", lw=1.4, label=f"EA Z=3 ({ea_ref['k_sic3_effective_eV_A2']:.1f})")
     ax.errorbar(k_vals, y_pos, xerr=k_errs, fmt="s", color="#0F172A", ecolor="#475569", capsize=3, ms=5.5)
-    for yp, kv, (tid, var) in zip(y_pos, k_vals, order_keys, strict=True):
+    for yp, kv, (tid, var) in zip(y_pos, k_vals, used_keys, strict=True):
         tfree = rec_map[(tid, var)]["temperature_free"]
-        c_pt = "#D97706" if tfree else ("#DC2626" if tid == "consensus_3d" and var == "consensus_v3" else "#2563EB")
+        c_pt = "#D97706" if tfree else ("#DC2626" if tid == "track_D" and var == "v4" else "#2563EB")
         ax.plot([kv], [yp], "s", color=c_pt, ms=7)
     ax.set_yticks(y_pos)
     ax.set_yticklabels([""] * len(y_pos))
@@ -122,28 +137,43 @@ def plot_methods_architecture_and_triangulation(
 
     # Panel C: Accuracy vs True Cumulative Pipeline Time (Real STEM)
     ax = axes[2]
-    for r in stem_records:
-        if r["variant"] not in ("v1", "v3", "consensus_v3", "consensus"):
-            continue
+    all_plot = [r for r in stem_records if r["variant"] in ("v1", "v3", "consensus_v3", "consensus")] + (v4_records or [])
+    for r in all_plot:
         xt = max(float(r["runtime_s"]), 0.1)
         yw = float(r.get("heldout_w1_sic_A") or 0.0)
-        is_c = "consensus" in r["variant"]
-        c_dot = "#DC2626" if r["variant"] == "consensus_v3" else ("#2563EB" if r["variant"] == "consensus" else ("#94A3B8" if r["variant"] == "v1" else "#0D9488"))
-        m = "*" if is_c else ("o" if r["variant"] == "v1" else "^")
-        sz = 180 if is_c else 65
-        ax.scatter([xt], [yw], marker=m, s=sz, color=c_dot, alpha=0.9)
-        if r["variant"] in ("v3", "consensus_v3", "consensus"):
-            short = r["track_id"].replace("track_", "").replace("consensus_3d", f"Cons({r['variant'].replace('consensus_', '').replace('consensus', 'v2')})")
-            if r["variant"] == "consensus":
-                ax.annotate(short, (xt * 0.88, yw + 0.004), ha="right", fontsize=7.8, fontweight="bold")
+        var = r["variant"]
+        is_c = "consensus" in var
+        is_ebd = r["track_id"] == "track_D" and var in ("v4", "v4_tfree")
+        if var == "v4":
+            c_dot, m, sz = "#DC2626", "D", 110
+        elif var == "v4_tfree":
+            c_dot, m, sz = "#D97706", "D", 110
+        elif var == "consensus_v3":
+            c_dot, m, sz = "#2563EB", "*", 170
+        elif var == "consensus":
+            c_dot, m, sz = "#60A5FA", "*", 150
+        elif var == "v1":
+            c_dot, m, sz = "#94A3B8", "o", 55
+        else:
+            c_dot, m, sz = "#0D9488", "^", 65
+        ax.scatter([xt], [yw], marker=m, s=sz, color=c_dot, edgecolors="#111827" if is_ebd else "none", lw=0.8, alpha=0.92, zorder=5 if is_ebd else 3)
+        if var in ("v3", "consensus_v3", "consensus", "v4", "v4_tfree"):
+            if var == "v4":
+                ax.annotate("EBD (v4)", (xt * 1.12, yw + 0.008), fontsize=8.0, fontweight="bold", color="#B91C1C")
+            elif var == "v4_tfree":
+                ax.annotate("EBD-TFree", (xt * 0.88, yw + 0.012), ha="right", fontsize=8.0, fontweight="bold", color="#B45309")
+            elif is_c:
+                short = f"Cons({var.replace('consensus_', '').replace('consensus', 'v2')})"
+                ax.annotate(short, (xt * 0.88, yw + (0.004 if var == "consensus" else -0.009)), ha="right", fontsize=7.8, fontweight="bold")
             else:
+                short = r["track_id"].replace("track_", "")
                 ax.annotate(short, (xt * 1.07, yw), fontsize=7.8, fontweight="bold")
     ax.set_xscale("log")
     ax.set_xlabel("Cumulative Pipeline Runtime (s, log scale)")
     ax.set_ylabel("Held-Out STEM W1 Distance (A)")
     ax.set_title("C. End-to-End Pareto Frontier (Real STEM)")
 
-    fig.suptitle("Phase 4 Cross-Paradigm Triangulation & Pareto Architecture Overview", fontsize=12, fontweight="bold")
+    fig.suptitle("Cross-Paradigm Triangulation & Pareto Architecture (EBD Final Solution)", fontsize=12, fontweight="bold")
     fig.tight_layout(rect=[0, 0, 1, 0.94])
     fig.savefig(out_path, dpi=180)
     plt.close(fig)
@@ -160,7 +190,7 @@ def plot_pillar2_forward_md_vs_heldout(
     dists = pillar2_out["md_distributions"]
     rows = pillar2_out["rows"]
 
-    show_keys = ["consensus_v3", "consensus_v2", "track_B_v2", "track_D_v3", "track_G_v3", "track_A_v3_2d"]
+    show_keys = list(dists.keys())
 
     # A: Si-C3 2D Projected Bond Histogram
     ax = axes[0, 0]
@@ -245,7 +275,7 @@ def plot_pillar3_tersoff_and_dft(
     for cand in candidates:
         p: DigitalTwinParams = cand["params"]
         ls = ":" if not cand["is_3d"] else "-"
-        lw = 2.4 if "consensus" in cand["label"] else 1.5
+        lw = 2.4 if cand["label"] in ("track_D_v4", "track_D_v4_tfree") else 1.5
         ax.plot(r, morse_u(r, p.sic_r0, p.sic_de, p.sic_alpha), ls=ls, lw=lw, color=MODEL_COLORS.get(cand["label"], "#333"), label=MODEL_LABELS.get(cand["label"], cand["label"]))
     ax.set_xlim(1.3, 2.7)
     ax.set_ylim(-5.0, 3.0)
@@ -260,7 +290,7 @@ def plot_pillar3_tersoff_and_dft(
     for cand in candidates:
         p = cand["params"]
         ls = ":" if not cand["is_3d"] else "-"
-        lw = 2.4 if "consensus" in cand["label"] else 1.5
+        lw = 2.4 if cand["label"] in ("track_D_v4", "track_D_v4_tfree") else 1.5
         ax.plot(r, morse_f(r, p.sic_r0, p.sic_de, p.sic_alpha), ls=ls, lw=lw, color=MODEL_COLORS.get(cand["label"], "#333"))
     ax.axhline(0.0, color="#64748B", lw=0.8)
     ax.set_xlim(1.3, 2.6)
@@ -310,7 +340,7 @@ def plot_pillar4_ood_generalization(ood_out: dict[str, Any], out_path: Path) -> 
     ax = axes[0, 0]
     for model, cdict in ood_out["ood1_tensile"]["curves"].items():
         ls = "--" if model == "erhart_albe" else (":" if "2d" in model else "-")
-        lw = 2.4 if model in ("erhart_albe", "consensus_v3") else 1.5
+        lw = 2.4 if model in ("erhart_albe", "track_D_v4", "track_D_v4_tfree") else 1.5
         ax.plot(
             100.0 * np.asarray(cdict["strain"]),
             cdict["force_eV_A"],
@@ -328,7 +358,7 @@ def plot_pillar4_ood_generalization(ood_out: dict[str, Any], out_path: Path) -> 
     ax = axes[0, 1]
     for row in ood_out["ood2_high_temp"]["rows"]:
         ls = ":" if "2d" in row["model"] else "-"
-        lw = 2.4 if "consensus" in row["model"] else 1.6
+        lw = 2.4 if "track_D_v4" in row["model"] else 1.6
         ax.plot(
             row["temps_K"],
             row["lindemann_ratio"],
@@ -355,20 +385,22 @@ def plot_pillar4_ood_generalization(ood_out: dict[str, Any], out_path: Path) -> 
     ax.set_xticklabels([MODEL_LABELS.get(r["model"], r["model"]) for r in drows], rotation=22, ha="right", fontsize=8)
     ax.set_ylabel("Relaxed 3D Equilibrium Bond Length (A)")
     ax.set_title("C. OOD 3: Unseen Defect Topology Generalization")
-    ax.legend(frameon=False, fontsize=8)
+    ax.set_ylim(0.0, 2.75)
+    ax.legend(frameon=False, fontsize=8, ncol=3, loc="upper right")
 
     # D: OOD 4 Si-C3 Umbrella Inversion Barrier Double-Well
     ax = axes[1, 1]
     zg = np.asarray(ood_out["ood4_umbrella"]["z_grid_A"], dtype=np.float64)
     for model, prof in ood_out["ood4_umbrella"]["profiles"].items():
         ls = "--" if model == "erhart_albe" else (":" if "2d" in model else "-")
-        lw = 2.4 if model in ("erhart_albe", "consensus_v3") else 1.5
+        lw = 2.4 if model in ("erhart_albe", "track_D_v4", "track_D_v4_tfree") else 1.5
         ax.plot(zg, prof, ls=ls, lw=lw, color=MODEL_COLORS.get(model, "#333"), label=MODEL_LABELS.get(model, model))
     ax.axvline(0.0, color="#64748B", lw=0.8)
     ax.set_xlabel("Relative Pyramidal Height z_Si - z_C (A)")
     ax.set_ylabel("Relative Inversion Energy E(z) - E_min (eV)")
     ax.set_title("D. OOD 4: Si-C3 Pyramidal Umbrella Inversion Double-Well")
-    ax.legend(frameon=False, fontsize=7.5)
+    ax.set_ylim(-0.05, 2.35)
+    ax.legend(frameon=False, fontsize=7.3, ncol=2, loc="upper center")
 
     fig.suptitle("Pillar 4: Out-of-Domain (OOD) Generalization Stress Tests", fontsize=12, fontweight="bold")
     fig.tight_layout(rect=[0, 0, 1, 0.96])

@@ -3,10 +3,12 @@
 **Uncovering quantitative interatomic interaction laws $U(r)$ and $F(r) = -dU/dr$ for $\text{Si–C}$, $\text{C–C}$, and $\text{Si–Si}$ directly from 50-frame atomic-resolution HAADF-STEM video of Si-doped graphene.**
 
 > **Final Deliverables:**
-> - **Journal-Style Final Report:** [`docs/final_report.md`](docs/final_report.md)
+> - **2-Page Final Report (Chosen `EBD` / `EBD-TFree` Solution):** [`docs/final_report.md`](docs/final_report.md) & [`docs/final_report.pdf`](docs/final_report.pdf)
+> - **Full Pareto & Multi-Track Benchmark Report:** [`docs/pareto_report.md`](docs/pareto_report.md)
+> - **2-Minute Presentation Slides:** [`docs/presentation_slides.html`](docs/presentation_slides.html) & [`docs/presentation_slides.pdf`](docs/presentation_slides.pdf)
 > - **Executable Walkthrough Notebook:** [`notebooks/graphene_force_field_discovery.ipynb`](notebooks/graphene_force_field_discovery.ipynb)
 > - **Interactive Phase 4+3 HTML Dashboard:** [`results/phase4/dashboard.html`](results/phase4/dashboard.html) (and Phase 3 archive [`results/phase3/dashboard.html`](results/phase3/dashboard.html))
-> - **Track D `v4` Real-Time STEM Learning Player:** [`results/phase4/track_d_v4_learning_viz.html`](results/phase4/track_d_v4_learning_viz.html) (plus animated [`GIF`](results/phase4/figures/05_track_d_v4_realtime_learning.gif) and [`storyboard PNG`](results/phase4/figures/05_track_d_v4_realtime_learning.png))
+> - **EBD (`Track D v4`) Real-Time STEM Learning Player:** [`results/phase4/track_d_v4_learning_viz.html`](results/phase4/track_d_v4_learning_viz.html) (plus animated [`GIF`](results/phase4/figures/05_track_d_v4_realtime_learning.gif) and [`storyboard PNG`](results/phase4/figures/05_track_d_v4_realtime_learning.png))
 > - **Session Resume / Status:** Check [`tasks.md`](tasks.md) for complete phase history, empirical logs, and future-work roadmap.
 
 ---

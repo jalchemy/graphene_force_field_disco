@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import itertools
 import json
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from PIL import Image
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+from gffd.methods.base import morse_u
 from gffd.methods.eshelby_bondorder import morse_bo_u
 
 
@@ -195,9 +197,9 @@ def plot_track_d_v4_realtime_storyboard(
 
     ax.axhspan(1.72, 1.80, color="#10B981", alpha=0.14, label="DFT r0_Z3 Band")
     ax.fill_between(frames_x, r0_v4 - r0_e, r0_v4 + r0_e, color="#DC2626", alpha=0.16)
-    ax.plot(frames_x, r0_v4, color="#DC2626", lw=2.2, label="v4 Hybrid r0(Z=3) +/- 1s")
-    ax.plot(frames_x, r0_tf, color="#D97706", ls="--", lw=1.8, label="v4 Temp-Free r0(Z=3)")
-    ax.plot(frames_x, r4_v4, color="#2563EB", lw=1.8, label="v4 Discovered r0(Z=4)")
+    ax.plot(frames_x, r0_v4, color="#DC2626", lw=2.2, label="EBD (v4) r0(Z=3) +/- 1s")
+    ax.plot(frames_x, r0_tf, color="#D97706", ls="--", lw=1.8, label="EBD-TFree r0(Z=3)")
+    ax.plot(frames_x, r4_v4, color="#2563EB", lw=1.8, label="EBD Discovered r0(Z=4)")
     ax.set_xlabel("Cumulative Training Frame Count (1 -> 35)")
     ax.set_ylabel("Equilibrium Bond Length (A)")
     ax.set_title("E. Equilibrium Bond Lengths vs Streaming Evidence")
@@ -222,15 +224,15 @@ def plot_track_d_v4_realtime_storyboard(
 
     ax.axhspan(10.0, 22.0, color="#10B981", alpha=0.13, label="DFT k Band (10-22 eV/A^2)")
     ax.fill_between(frames_x, k_v4 - k_e, k_v4 + k_e, color="#DC2626", alpha=0.16)
-    ax.plot(frames_x, k_v4, color="#DC2626", lw=2.2, label="v4 Hybrid k (eV/A^2)")
-    ax.plot(frames_x, k_tf, color="#D97706", ls="--", lw=1.8, label="v4 Temp-Free k (eV/A^2)")
+    ax.plot(frames_x, k_v4, color="#DC2626", lw=2.2, label="EBD (v4) k (eV/A^2)")
+    ax.plot(frames_x, k_tf, color="#D97706", ls="--", lw=1.8, label="EBD-TFree k (eV/A^2)")
     ax.set_xlabel("Cumulative Training Frame Count (1 -> 35)")
     ax.set_ylabel("Bond Stiffness k_SiC (eV/A^2)")
     ax.set_title("F. Stiffness k & Bond Energy De Convergence")
 
     ax2 = ax.twinx()
     ax2.spines["top"].set_visible(False)
-    ax2.plot(frames_x, de_v4, color="#7C3AED", lw=1.7, ls=":", label="v4 De (eV, right)")
+    ax2.plot(frames_x, de_v4, color="#7C3AED", lw=1.7, ls=":", label="EBD De (eV, right)")
     ax2.set_ylabel("Well Depth De (eV)", color="#7C3AED")
     ax2.set_ylim(2.4, 4.6)
 
@@ -239,7 +241,7 @@ def plot_track_d_v4_realtime_storyboard(
     ax.legend(lines1 + lines2, lbls1 + lbls2, frameon=False, fontsize=7.2, loc="upper right")
 
     fig.suptitle(
-        "Track D v4 Real-Time STEM Learning: Multi-Motif Eshelby + 3D Bond-Order Inference (Frames 1..35)",
+        "EBD (Track D v4) Real-Time STEM Learning: Multi-Motif Eshelby + 3D Bond-Order Inference (Frames 1..35)",
         fontsize=12.5,
         fontweight="bold",
     )
@@ -735,8 +737,9 @@ def plot_track_d_v4_manybody_validation(
         "erhart_albe": "Erhart-Albe Tersoff",
         "consensus_v3": "Consensus v3 (Pair+SW)",
         "track_D_v3": "Track D v3 (Pair)",
-        "track_D_v4": "Track D v4 (Many-Body BO)",
-        "track_D_v4_tfree": "Track D v4 Temp-Free",
+        "track_D_v4": "EBD (Track D v4)",
+        "track_D_v4_tfree": "EBD-TFree (Track D v4)",
+        "track_A_v3_2d": "Track A v3 (2D Contrast)",
     }
 
     # A: Coordination-dependent U(r; Z=2, 3, 4) for Track D v4 vs v3 & EA
@@ -752,7 +755,7 @@ def plot_track_d_v4_manybody_validation(
             color=col,
             ls=ls,
             lw=2.1,
-            label=f"Track D v4 Z={int(zc)}",
+            label=f"EBD (v4) Z={int(zc)}",
         )
     ax.plot(r, v3_rec["u_sic_eV"], color="#94A3B8", lw=1.6, ls="-", label="Track D v3 (Fixed Pair)")
     ax.set_xlim(1.3, 2.65)
@@ -787,7 +790,8 @@ def plot_track_d_v4_manybody_validation(
     ax.set_xticklabels([labels.get(rw["model"], rw["model"]) for rw in drows], rotation=18, ha="right", fontsize=8.0)
     ax.set_ylabel("Relaxed 3D Equilibrium Bond Length (A)")
     ax.set_title("C. OOD 3: Unseen Defect Topologies")
-    ax.legend(frameon=False, fontsize=8.0)
+    ax.set_ylim(0.0, 2.75)
+    ax.legend(frameon=False, fontsize=8.0, ncol=3, loc="upper right")
 
     # D: OOD 4 Umbrella Inversion Barrier E(z_rel)
     ax = axes[1, 1]
@@ -800,13 +804,323 @@ def plot_track_d_v4_manybody_validation(
     ax.set_xlabel("Relative Pyramidal Height z_Si - z_C (A)")
     ax.set_ylabel("Inversion Energy E(z) - E_min (eV)")
     ax.set_title("D. OOD 4: Symmetric Si-C3 Umbrella Double-Well")
-    ax.legend(frameon=False, fontsize=7.8)
+    ax.set_ylim(-0.05, 2.35)
+    ax.legend(frameon=False, fontsize=7.5, ncol=2, loc="upper center")
 
     fig.suptitle(
-        f"Track D v4 Many-Body Validation & Temp-Free Ablation ({cons_rec['track_id']} / EA Ref)",
+        "EBD (Track D v4) Many-Body Validation & Temp-Free Ablation vs Baselines",
         fontsize=12.0,
         fontweight="bold",
     )
     fig.tight_layout(rect=[0, 0, 1, 0.95])
+    fig.savefig(out_path, dpi=180)
+    plt.close(fig)
+
+
+def plot_ebd_method_and_pareto(
+    streaming_out: dict[str, Any],
+    train_frames: dict[int, dict[str, np.ndarray]],
+    v4_rec: dict[str, Any],
+    v4_tf_rec: dict[str, Any],
+    track_a_rec: dict[str, Any],
+    ea_ref: dict[str, Any],
+    twin_records: list[dict[str, Any]],
+    twin_v4_recs: list[dict[str, Any]],
+    out_path: Path,
+) -> None:
+    """Compact 3-panel report figure: Carbon Lattice Dynamometer, U(r;Z)/F(r), and Pareto Front."""
+    _style()
+    fig, axes = plt.subplots(1, 3, figsize=(14.6, 4.35))
+
+    # --- Panel A: Carbon Lattice Dynamometer (zoomed Si-C3 site on Real STEM + 1/r decay) ---
+    ax = axes[0]
+    per_site = streaming_out["per_frame_sites"]
+    chosen_fidx, chosen_site = None, None
+    for fidx in sorted(per_site.keys()):
+        for st in per_site[fidx]:
+            if st["motif"] == "Si_C3" and len(st["r_ideal"]) >= 24:
+                chosen_fidx, chosen_site = fidx, st
+                break
+        if chosen_site is not None:
+            break
+
+    if chosen_site is not None and chosen_fidx is not None:
+        rec = train_frames[chosen_fidx]
+        pos, sp = rec["pos_A"], rec["species"]
+        si_p = chosen_site["si_pos_A"]
+        rel_all = pos - si_p[None, :]
+        d_all = np.linalg.norm(rel_all, axis=1)
+        in_fov = d_all <= 6.2
+        c_pts = rel_all[in_fov & (sp == 0)]
+        ax.scatter(c_pts[:, 0], c_pts[:, 1], s=42, color="#CBD5E1", edgecolors="#475569", lw=0.7, zorder=2, label="C honeycomb")
+        ax.scatter([0.0], [0.0], s=140, color="#DC2626", edgecolors="#111827", lw=1.0, zorder=5, label="Si-C3 dopant")
+
+        # Draw 1st-shell bonds
+        d_c = np.linalg.norm(c_pts, axis=1)
+        for cp in c_pts[d_c < 2.15]:
+            ax.plot([0.0, cp[0]], [0.0, cp[1]], color="#DC2626", lw=1.8, alpha=0.8, zorder=3)
+
+        r_id, u_d = chosen_site["r_ideal"], chosen_site["u_disp"]
+        rn = np.linalg.norm(r_id, axis=1)
+        sel = (rn >= 1.2) & (rn <= 5.2)
+        ax.quiver(
+            r_id[sel, 0],
+            r_id[sel, 1],
+            u_d[sel, 0] * 10.0,
+            u_d[sel, 1] * 10.0,
+            angles="xy",
+            scale_units="xy",
+            scale=1.0,
+            color="#2563EB",
+            width=0.009,
+            alpha=0.9,
+            zorder=4,
+            label="Eshelby u(r) (10x)",
+        )
+        # Inset showing 1/r radial displacement fit across all Si-C3 sites
+        ins = ax.inset_axes([0.56, 0.08, 0.41, 0.34])
+        r_all_c3 = np.concatenate([np.linalg.norm(s["r_ideal"], axis=1) for fl in per_site.values() for s in fl if s["motif"] == "Si_C3"])
+        u_all_c3 = np.concatenate([
+            np.sum(s["u_disp"] * (s["r_ideal"] / np.maximum(np.linalg.norm(s["r_ideal"], axis=1, keepdims=True), 1e-8)), axis=1)
+            for fl in per_site.values() for s in fl if s["motif"] == "Si_C3"
+        ])
+        r_bins = np.linspace(1.5, 5.8, 8)
+        bm, bu = [], []
+        for lo, hi in itertools.pairwise(r_bins):
+            m = (r_all_c3 >= lo) & (r_all_c3 < hi)
+            if np.sum(m) >= 5:
+                bm.append(float(np.median(r_all_c3[m])))
+                bu.append(float(np.median(u_all_c3[m])))
+        rg = np.linspace(1.4, 6.0, 40)
+        p_iso = float(v4_rec["extras"].get("p_iso_eV", 7.5))
+        c_fit = p_iso / (2.0 * np.pi * 11.1)
+        ins.plot(rg, c_fit / rg, color="#DC2626", lw=1.4, label="C/r")
+        if bm:
+            ins.scatter(bm, bu, s=14, color="#2563EB", zorder=4)
+        ins.axhline(0.0, color="#64748B", lw=0.6)
+        ins.text(0.50, 0.84, "u_r(r) ~ C/r", transform=ins.transAxes, ha="center", fontsize=7.0, fontweight="bold")
+        ins.tick_params(labelsize=6.2)
+        ins.set_xlim(1.3, 6.1)
+        ins.set_ylim(-0.04, 0.115)
+        ins.patch.set_alpha(0.92)
+        ins.grid(alpha=0.2)
+
+    ax.set_aspect("equal")
+    ax.set_xlim(-6.2, 6.2)
+    ax.set_ylim(-6.2, 6.2)
+    ax.set_xlabel("Relative x (A)")
+    ax.set_ylabel("Relative y (A)")
+    ax.set_title("A. Carbon Lattice Dynamometer (STEM)")
+    ax.legend(frameon=True, facecolor="white", framealpha=0.88, fontsize=7.4, loc="upper left")
+
+    # --- Panel B: Discovered 3D Bond-Order U(r; Z) & Force F(r) vs EA & 2D Trap ---
+    ax = axes[1]
+    r = np.asarray(ea_ref["r_grid_A"], dtype=np.float64)
+    ax.axvspan(1.72, 1.80, color="#10B981", alpha=0.14, label="DFT r0 (1.72-1.80 A)")
+    ax.plot(r, ea_ref["u_sic_eV"], "k--", lw=1.9, label="Erhart-Albe (Z=3)")
+    mb4 = v4_rec["extras"]["manybody_params"]
+    al4 = float(np.sqrt(v4_rec["k_sic_eV_A2"] / (2.0 * v4_rec["de_sic_eV"])))
+    al_tf = float(np.sqrt(v4_tf_rec["k_sic_eV_A2"] / (2.0 * v4_tf_rec["de_sic_eV"])))
+    mb_tf = v4_tf_rec["extras"]["manybody_params"]
+
+    ax.plot(r, morse_bo_u(r, v4_rec["r0_sic_A"], v4_rec["de_sic_eV"], al4, gamma_bo=mb4["sic_gamma_bo"], z_coord=3.0), color="#DC2626", lw=2.3, label="EBD (v4) Z=3")
+    ax.plot(r, morse_bo_u(r, v4_tf_rec["r0_sic_A"], v4_tf_rec["de_sic_eV"], al_tf, gamma_bo=mb_tf["sic_gamma_bo"], z_coord=3.0), color="#D97706", ls="-.", lw=1.9, label="EBD-TFree Z=3")
+    ax.plot(r, morse_bo_u(r, v4_rec["r0_sic_A"], v4_rec["de_sic_eV"], al4, gamma_bo=mb4["sic_gamma_bo"], z_coord=4.0), color="#2563EB", ls="-", lw=1.8, label="EBD (v4) Z=4")
+    ax.plot(r, morse_bo_u(r, v4_rec["r0_sic_A"], v4_rec["de_sic_eV"], al4, gamma_bo=mb4["sic_gamma_bo"], z_coord=2.0), color="#0D9488", ls=":", lw=1.8, label="EBD (v4) Z=2")
+    ax.plot(r, morse_u(r, track_a_rec["r0_sic_A"], track_a_rec["de_sic_eV"], float(np.sqrt(track_a_rec["k_sic_eV_A2"] / (2.0 * track_a_rec["de_sic_eV"])))), color="#64748B", ls=":", lw=1.5, label="Track A (2D trap)")
+    ax.set_xlim(1.30, 2.65)
+    ax.set_ylim(-4.8, 2.2)
+    ax.set_xlabel("3D Bond Distance r (A)")
+    ax.set_ylabel("Pair Energy U(r; Z) (eV)")
+    ax.set_title("B. Discovered 3D Potentials vs EA & DFT")
+    ax.legend(frameon=False, fontsize=7.2, loc="upper right")
+
+    # --- Panel C: Accuracy vs Compute Cost Pareto Frontier (Digital Twin) ---
+    ax = axes[2]
+    for r_tw in twin_records:
+        var = r_tw["variant"]
+        if var not in ("v1", "v3", "consensus", "consensus_v3"):
+            continue
+        xt = max(float(r_tw["runtime_s"]), 0.1)
+        yf = float(r_tw["twin_force_rmse_eV_A"])
+        if var == "consensus_v3":
+            ax.scatter([xt], [yf], marker="*", s=180, color="#2563EB", zorder=4)
+            ax.annotate("Cons(v3)", (xt * 0.88, yf + 0.14), ha="right", fontsize=7.6, fontweight="bold", color="#1D4ED8")
+        elif var == "consensus":
+            ax.scatter([xt], [yf], marker="*", s=140, color="#60A5FA", zorder=3)
+            ax.annotate("Cons(v2)", (xt * 0.88, yf + 0.12), ha="right", fontsize=7.4, color="#2563EB")
+        elif var == "v1":
+            ax.scatter([xt], [yf], marker="o", s=45, color="#CBD5E1", edgecolors="#64748B", lw=0.6, zorder=2)
+        else:
+            short = r_tw["track_id"].replace("track_", "")
+            ax.scatter([xt], [yf], marker="^", s=65, color="#0D9488", zorder=3)
+            if short == "D":
+                ax.annotate("D(v3)", (xt * 0.96, yf + 0.24), ha="center", fontsize=7.4, fontweight="bold", color="#0F766E")
+            else:
+                ax.annotate(f"{short}(v3)", (xt * 1.07, yf + 0.12), fontsize=7.4, fontweight="bold", color="#0F766E")
+
+    for r_v4 in twin_v4_recs:
+        xt = max(float(r_v4["runtime_s"]), 0.1)
+        yf = float(r_v4["twin_force_rmse_eV_A"])
+        is_tf = r_v4["variant"] == "v4_tfree"
+        col = "#D97706" if is_tf else "#DC2626"
+        lbl = "EBD-TFree" if is_tf else "EBD (v4)"
+        ax.scatter([xt], [yf], marker="D", s=105, color=col, edgecolors="#111827", lw=0.9, zorder=6)
+        if is_tf:
+            ax.annotate(
+                f"{lbl}\n({xt:.2f}s, {yf:.2f})",
+                (xt * 1.16, yf - 0.18),
+                fontsize=7.3,
+                fontweight="bold",
+                color="#B45309",
+            )
+        else:
+            ax.annotate(
+                f"{lbl}\n({xt:.2f}s, {yf:.2f})",
+                (xt * 1.18, yf - 0.18),
+                fontsize=7.3,
+                fontweight="bold",
+                color="#B91C1C",
+            )
+
+    ax.set_xscale("log")
+    ax.set_xlim(0.18, 70.0)
+    ax.set_ylim(0.0, 5.2)
+    ax.set_xlabel("Pipeline Compute Time (s, log scale)")
+    ax.set_ylabel("Digital Twin 3D Force RMSE (eV/A)")
+    ax.set_title("C. Pareto Frontier (see pareto_report.md)")
+
+    fig.suptitle("Eshelby Bond-Order Dynamometer (EBD): Mechanism, Potentials & Pareto Efficiency", fontsize=11.8, fontweight="bold")
+    fig.tight_layout(rect=[0, 0, 1, 0.94])
+    fig.savefig(out_path, dpi=180)
+    plt.close(fig)
+
+
+def plot_ebd_validation_and_ood(
+    pillar2_out: dict[str, Any],
+    pillar3_out: dict[str, Any],
+    ood_out: dict[str, Any],
+    out_path: Path,
+) -> None:
+    """Compact 2x3 report figure: Held-out MD, EA/DFT checks, and all 4 OOD stress tests."""
+    _style()
+    fig, axes = plt.subplots(2, 3, figsize=(14.6, 7.2))
+
+    colors = {
+        "erhart_albe": "#111827",
+        "track_D_v4": "#DC2626",
+        "track_D_v4_tfree": "#D97706",
+        "consensus_v3": "#2563EB",
+        "track_D_v3": "#94A3B8",
+        "track_A_v3_2d": "#64748B",
+    }
+    labels = {
+        "erhart_albe": "Erhart-Albe Tersoff",
+        "track_D_v4": "EBD (v4)",
+        "track_D_v4_tfree": "EBD-TFree",
+        "consensus_v3": "Consensus v3",
+        "track_D_v3": "Track D v3",
+        "track_A_v3_2d": "Track A (2D)",
+    }
+
+    # A: Pillar 2 Forward 3D MD vs Held-Out STEM (35..49) Si-C3 2D bond distribution
+    ax = axes[0, 0]
+    stem = pillar2_out["stem_heldout"]
+    dists = pillar2_out["md_distributions"]
+    bins_b = np.linspace(1.30, 1.95, 30)
+    ax.hist(stem["c3_bonds_2d_A"], bins=bins_b, density=True, color="#CBD5E1", alpha=0.65, edgecolor="#475569", label=f"Held-out STEM ({stem['c3_2d_med_A']:.3f} A)")
+    for k in ["track_D_v4", "track_D_v4_tfree", "consensus_v3", "track_A_v3_2d"]:
+        if k in dists:
+            h, edges = np.histogram(dists[k]["c3_bonds_2d_A"], bins=bins_b, density=True)
+            cent = 0.5 * (edges[:-1] + edges[1:])
+            ls = ":" if "2d" in k else ("-." if "tfree" in k else "-")
+            lw = 2.2 if "v4" in k else 1.5
+            ax.plot(cent, h, ls=ls, lw=lw, color=colors[k], label=labels[k])
+    ax.set_xlabel("2D Projected Si-C3 Bond Length (A)")
+    ax.set_ylabel("Density")
+    ax.set_title("A. Pillar 2: Forward MD vs STEM 35..49")
+    ax.legend(frameon=False, fontsize=7.0, loc="upper right")
+
+    # B: Pillar 3 Force RMSE vs Erhart-Albe & DFT Pass Summary
+    ax = axes[0, 1]
+    p3_rows = pillar3_out["rows"]
+    x3 = np.arange(len(p3_rows))
+    bars = ax.bar(
+        x3,
+        [rw["f_rmse_vs_ea_eV_A"] for rw in p3_rows],
+        color=[colors.get(rw["model"], "#2563EB") for rw in p3_rows],
+        alpha=0.9,
+    )
+    for bi, rw in enumerate(p3_rows):
+        ok_n = int(rw["within_dft_r0"]) + int(rw["within_dft_k"]) + int(rw["within_dft_de"])
+        tag = "DFT 3/3" if ok_n == 3 else f"DFT {ok_n}/3"
+        ax.text(bi, bars[bi].get_height() + 0.16, tag, ha="center", fontsize=7.2, fontweight="bold", color="#065F46" if ok_n == 3 else "#991B1B")
+    ax.set_xticks(x3)
+    ax.set_xticklabels([labels.get(rw["model"], rw["model"]) for rw in p3_rows], rotation=18, ha="right", fontsize=7.6)
+    ax.set_ylim(0, max(rw["f_rmse_vs_ea_eV_A"] for rw in p3_rows) + 1.2)
+    ax.set_ylabel("Force RMSE vs Erhart-Albe (eV/A)")
+    ax.set_title("B. Pillar 3: Erhart-Albe & DFT Brackets")
+
+    # C: OOD 1 Uniaxial Tensile Stretching (0% -> 24%)
+    ax = axes[0, 2]
+    for model, cdict in ood_out["ood1_tensile"]["curves"].items():
+        if model not in colors:
+            continue
+        ls = "--" if model == "erhart_albe" else (":" if "2d" in model else ("-." if "tfree" in model else "-"))
+        lw = 2.2 if model in ("erhart_albe", "track_D_v4", "track_D_v4_tfree") else 1.4
+        ax.plot(100.0 * np.asarray(cdict["strain"]), cdict["force_eV_A"], ls=ls, lw=lw, color=colors[model], label=labels[model])
+    ax.set_xlabel("Uniaxial Tensile Strain (%)")
+    ax.set_ylabel("Restoring Force / Chain (eV/A)")
+    ax.set_title("C. OOD 1: Tensile Loading (0-24%)")
+    ax.legend(frameon=False, fontsize=6.9, loc="upper left")
+
+    # D: OOD 2 High-Temperature Thermal Shock (300 - 3500 K)
+    ax = axes[1, 0]
+    for row in ood_out["ood2_high_temp"]["rows"]:
+        m = row["model"]
+        if m not in colors:
+            continue
+        ls = ":" if "2d" in m else ("-." if "tfree" in m else "-")
+        lw = 2.2 if "v4" in m else 1.4
+        ax.plot(row["temps_K"], row["lindemann_ratio"], "o" + ls, lw=lw, ms=4, color=colors[m], label=labels[m])
+    ax.axhline(0.15, color="#94A3B8", ls="--", lw=1.0, label="Melt threshold (0.15)")
+    ax.set_xlabel("Temperature (K)")
+    ax.set_ylabel("Lindemann Ratio sigma(r)/r0")
+    ax.set_title("D. OOD 2: Thermal Shock (300-3500 K)")
+    ax.legend(frameon=False, fontsize=6.9, loc="upper left")
+
+    # E: OOD 3 Unseen Defect Topologies (Si-C4, Si-C2 Edge, Si-Si Dimer)
+    ax = axes[1, 1]
+    drows = [r for r in ood_out["ood3_defects"]["rows"] if r["model"] in colors]
+    xd = np.arange(len(drows))
+    wd = 0.25
+    ax.bar(xd - wd, [rw["sic4_r_A"] for rw in drows], wd, color="#2563EB", label="Si-C4 Planar")
+    ax.bar(xd, [rw["sic2_r_A"] for rw in drows], wd, color="#0D9488", label="Si-C2 Edge")
+    ax.bar(xd + wd, [rw["sisi_dimer_r_A"] for rw in drows], wd, color="#EA580C", label="Si-Si Dimer")
+    ax.set_xticks(xd)
+    ax.set_xticklabels([labels[rw["model"]] for rw in drows], rotation=18, ha="right", fontsize=7.4)
+    ax.set_ylabel("Relaxed 3D Bond Length (A)")
+    ax.set_title("E. OOD 3: Unseen Defect Topologies")
+    ax.legend(frameon=False, fontsize=7.0, loc="upper right", ncol=2)
+    ax.set_ylim(0, 2.65)
+
+    # F: OOD 4 Symmetric Si-C3 Umbrella Double-Well
+    ax = axes[1, 2]
+    zg = np.asarray(ood_out["ood4_umbrella"]["z_grid_A"], dtype=np.float64)
+    for model, prof in ood_out["ood4_umbrella"]["profiles"].items():
+        if model not in colors:
+            continue
+        ls = "--" if model == "erhart_albe" else (":" if "2d" in model else ("-." if "tfree" in model else "-"))
+        lw = 2.2 if model in ("erhart_albe", "track_D_v4", "track_D_v4_tfree") else 1.4
+        ax.plot(zg, prof, ls=ls, lw=lw, color=colors[model], label=labels[model])
+    ax.axvline(0.0, color="#64748B", lw=0.8)
+    ax.set_xlabel("Relative Pyramidal Height z_Si - z_C (A)")
+    ax.set_ylabel("Inversion Energy E(z) - E_min (eV)")
+    ax.set_title("F. OOD 4: Umbrella Double-Well")
+    ax.set_ylim(-0.05, 2.38)
+    ax.legend(frameon=False, fontsize=6.7, ncol=2, loc="upper center")
+
+    fig.suptitle("EBD (Track D v4) Independent Validation: Held-Out STEM, DFT & All 4 OOD Stress Tests", fontsize=11.8, fontweight="bold")
+    fig.tight_layout(rect=[0, 0, 1, 0.94])
     fig.savefig(out_path, dpi=180)
     plt.close(fig)

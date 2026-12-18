@@ -25,6 +25,12 @@ from gffd.methods.eshelby_bondorder import (
     run_track_d_v4_streaming,
     run_track_d_v4_tfree,
 )
+from gffd.plotting_phase4 import (
+    plot_methods_architecture_and_triangulation,
+    plot_pillar2_forward_md_vs_heldout,
+    plot_pillar3_tersoff_and_dft,
+    plot_pillar4_ood_generalization,
+)
 from gffd.tersoff_ea import compute_erhart_albe_sic_curves
 from gffd.validation import (
     make_candidate_params,
@@ -34,6 +40,8 @@ from gffd.validation import (
 )
 from gffd.viz_track_d_v4 import (
     build_realtime_learning_html,
+    plot_ebd_method_and_pareto,
+    plot_ebd_validation_and_ood,
     plot_track_d_v4_manybody_validation,
     plot_track_d_v4_realtime_storyboard,
     render_track_d_v4_learning_gif,
@@ -145,17 +153,20 @@ def main() -> None:
         out_dir / "track_d_v4_comparison.csv", index=False
     )
 
-    # Load Consensus v3 & Track F MSM from Phase 3/4 for unified benchmark comparison
+    # Load Consensus v3 & Track A v3 (2D contrast) from Phase 3 for unified benchmark comparison
     p3_records = json.loads(Path("results/phase3/comparison_v1_v2.json").read_text(encoding="utf-8"))
     stem_p3 = [r for r in p3_records if r["dataset"] == "real_stem"]
+    twin_p3 = [r for r in p3_records if r["dataset"] == "digital_twin"]
     cons_v3_rec = next(r for r in stem_p3 if r["track_id"] == "consensus_3d" and r["variant"] == "consensus_v3")
+    track_a_rec = next(r for r in stem_p3 if r["track_id"] == "track_A" and r["variant"] == "v3")
 
-    # Focused Phase 4 validation: Track D v4, Temp-Free Ablation, Track D v3 & Consensus v3
+    # Focused Phase 4/5 validation: EBD (Track D v4), EBD-TFree, Track D v3, Consensus v3 & 2D Contrast
     cands = [
         make_candidate_params(rec_objs[("real_stem", "v4")], label="track_D_v4"),
         make_candidate_params(rec_objs[("real_stem", "v4_tfree")], label="track_D_v4_tfree"),
         make_candidate_params(rec_objs[("real_stem", "v3")], label="track_D_v3"),
         make_candidate_params(cons_v3_rec, label="consensus_v3"),
+        make_candidate_params(track_a_rec, label="track_A_v3_2d"),
     ]
 
     print("\n--- Track D v4 Validation: Pillar 2 Forward MD vs Held-Out STEM (35..49) ---")
@@ -223,6 +234,33 @@ def main() -> None:
         pillar3,
         pillar4,
         out_path=fig_dir / "06_track_d_v4_manybody_validation.png",
+    )
+    plot_methods_architecture_and_triangulation(
+        stem_p3,
+        ea_ref,
+        pillar3["dft_refs"],
+        fig_dir / "01_methods_architecture_and_pareto.png",
+        v4_records=[rec_objs[("real_stem", "v4")], rec_objs[("real_stem", "v4_tfree")]],
+    )
+    plot_pillar2_forward_md_vs_heldout(pillar2, fig_dir / "02_pillar2_forward_md_vs_heldout.png")
+    plot_pillar3_tersoff_and_dft(cands, pillar3, fig_dir / "03_pillar3_tersoff_and_dft_benchmark.png")
+    plot_pillar4_ood_generalization(pillar4, fig_dir / "04_pillar4_ood_generalization.png")
+    plot_ebd_method_and_pareto(
+        streaming_out,
+        stem_train,
+        rec_objs[("real_stem", "v4")],
+        rec_objs[("real_stem", "v4_tfree")],
+        track_a_rec,
+        ea_ref,
+        twin_p3,
+        [rec_objs[("digital_twin", "v4")], rec_objs[("digital_twin", "v4_tfree")]],
+        out_path=fig_dir / "07_ebd_method_and_pareto.png",
+    )
+    plot_ebd_validation_and_ood(
+        pillar2,
+        pillar3,
+        pillar4,
+        out_path=fig_dir / "08_ebd_validation_and_ood.png",
     )
 
     summary_payload = {
